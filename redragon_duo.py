@@ -23,7 +23,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -31,7 +31,14 @@ APP_VERSION = "1.0.0"
 # (VID, PID): descricao
 SUPPORTED_IDS = {
     (0x0C45, 0x5004): "SONiX 0C45:5004 (Mitra / K585 / K556 / K582 / K589)",
-    (0x320F, 0x5000): "320F:5000 (revisao nova do K585 - nao testado)",
+    (0x320F, 0x5000): "320F:5000 (revisao nova do K585)",
+    (0x320F, 0x5004): "320F:5004",
+    (0x0C45, 0x5104): "SONiX 0C45:5104 (K552)",
+    (0x0C45, 0x5204): "SONiX 0C45:5204 (K550)",
+    (0x0C45, 0x652F): "SONiX 0C45:652F",
+    (0x0C45, 0x672E): "SONiX 0C45:672E (K512)",
+    (0x0C45, 0x7903): "SONiX 0C45:7903",
+    (0x0C45, 0x8520): "SONiX 0C45:8520",
 }
 VENDOR_USAGE_PAGE_PREFERIDA = 0xFF1C   # a mesma que o app oficial do K585 procura
 INTERFACE_CONTROLE = 1                 # rgb_keyboard usa a interface 1
@@ -236,6 +243,34 @@ def listar_teclados():
                     "usage": d.get("usage", 0) or 0,
                 }
     return sorted(grupos.values(), key=lambda x: x["chave"])
+
+
+def diagnostico():
+    """Grava a lista de TODOS os dispositivos HID num .txt na Area de Trabalho e devolve o caminho."""
+    hid = _hid()
+    linhas = ["%s %s - diagnostico HID" % (APP_NAME, APP_VERSION),
+              "Data: %s" % time.strftime("%Y-%m-%d %H:%M:%S"), ""]
+    try:
+        escolhidos = {t["chave"] for t in listar_teclados()}
+    except Exception:
+        escolhidos = set()
+    devs = sorted(hid.enumerate(0, 0), key=lambda d: (d.get("vendor_id", 0), d.get("product_id", 0),
+                                                      _path_str(d.get("path", b""))))
+    for d in devs:
+        marca = "*" if _chave_dispositivo(d["path"]) in escolhidos else " "
+        linhas.append("%s %04X:%04X  if=%-2s  usage_page=%04X usage=%04X  fab='%s'  prod='%s'"
+                      % (marca, d.get("vendor_id", 0), d.get("product_id", 0), d.get("interface_number", -1),
+                         d.get("usage_page", 0) or 0, d.get("usage", 0) or 0,
+                         (d.get("manufacturer_string") or "").strip(), (d.get("product_string") or "").strip()))
+        linhas.append("      %s" % _path_str(d.get("path", b"")))
+    linhas += ["", "* = teclado reconhecido pelo app"]
+    desktop = os.path.join(os.environ.get("USERPROFILE") or os.path.expanduser("~"), "Desktop")
+    if not os.path.isdir(desktop):
+        desktop = os.path.expanduser("~")
+    arq = os.path.join(desktop, "RedragonDuo_diagnostico.txt")
+    with open(arq, "w", encoding="utf-8") as f:
+        f.write("\n".join(linhas))
+    return arq
 
 
 def enviar(path, pacotes, log=print):
@@ -479,7 +514,17 @@ def gui():
         log("Concluido." if ok else "Concluido com erros.")
 
     ttk.Button(topo, text="Atualizar lista", command=montar).pack(side="left")
+    def fazer_diagnostico():
+        try:
+            arq = diagnostico()
+            log("Diagnostico salvo em: %s" % arq)
+            if hasattr(os, "startfile"):
+                os.startfile(arq)
+        except Exception as e:
+            log("  ERRO no diagnostico: %s" % e)
+
     ttk.Button(topo, text="Aplicar em todos", command=aplicar_todos).pack(side="right")
+    ttk.Button(topo, text="Diagnostico", command=fazer_diagnostico).pack(side="right", padx=4)
     ttk.Label(topo, text="Feche os apps oficiais da Redragon antes de usar.",
               foreground="#a00").pack(side="left", padx=12)
 
@@ -488,6 +533,9 @@ def gui():
 
 
 def main(argv):
+    if "--diag" in argv:
+        print(diagnostico())
+        return 0
     if "--list" in argv:
         return cli_list()
     if "--apply" in argv:
