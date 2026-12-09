@@ -1,0 +1,40 @@
+# Redragon Duo
+
+Configura a iluminação de dois teclados Redragon com chip SONiX (USB `0C45:5004`) ao mesmo tempo e de forma independente. Feito para o **K551 Mitra** e o **K585 Diti**. Os apps oficiais da Redragon pegam só o primeiro teclado que o Windows lista, porque os dois têm a mesma identificação USB.
+
+O que dá para ajustar em cada teclado: efeito, cor, multicolorido, brilho (0–5), velocidade (0–3), direção, perfil (1–3) e qual perfil fica ativo.
+O app **não** mexe em remapeamento de teclas nem em macros.
+
+## Como gerar o .exe (GitHub Actions)
+
+1. Crie um repositório no GitHub e envie todos os arquivos desta pasta, incluindo `.github/workflows/build.yml`.
+2. Em **Actions**, o workflow *Build Windows EXE* roda sozinho a cada push (ou pelo botão *Run workflow*).
+3. Quando terminar, baixe o artefato **RedragonDuo-windows**. Dentro dele está o `RedragonDuo.exe`.
+
+## Como rodar sem gerar .exe
+
+Com o Python 3 instalado no Windows, dê dois cliques em `executar.bat`.
+
+## Uso
+
+1. **Feche os apps oficiais da Redragon**, inclusive o ícone perto do relógio. Eles seguram o teclado.
+2. Abra o `RedragonDuo.exe`. Aparece um painel para cada teclado.
+3. Clique em **Identificar** num painel. O teclado correspondente fica branco por 2 segundos. Dê um nome para ele (por exemplo "Mitra" ou "K585").
+4. Ajuste e clique em **Aplicar** (ou **Aplicar em todos**). A configuração fica gravada no próprio teclado e também em `%APPDATA%\RedragonDuo\config.json`.
+
+### Linha de comando
+
+```
+RedragonDuo.exe --apply   aplica a configuração salva e fecha (dá para pôr na inicialização do Windows)
+python redragon_duo.py --list   lista os teclados encontrados
+```
+
+## Observações
+
+- Os nomes salvos ficam ligados à porta USB. Se você trocar o teclado de porta, é só identificar e nomear de novo.
+- O K585 não está na lista oficial do rgb_keyboard. Ele usa o mesmo chip e o mesmo VID:PID, então os comandos de iluminação devem funcionar, mas alguns efeitos podem não existir nele. Se um efeito não fizer nada, escolha outro.
+- O K585 da revisão `320F:5000` também é detectado, mas não foi testado.
+
+## Créditos e licença
+
+O protocolo foi portado do [rgb_keyboard](https://github.com/dokutan/rgb_keyboard) (dokutan), que é GPL-3.0. Este app segue a mesma licença (veja `LICENSE`). Não tem suporte da Redragon e é baseado em engenharia reversa. Use por sua conta.
