@@ -35,6 +35,12 @@ python redragon_duo.py --list   lista os teclados encontrados
 - O K585 não está na lista oficial do rgb_keyboard. Ele usa o mesmo chip e o mesmo VID:PID, então os comandos de iluminação devem funcionar, mas alguns efeitos podem não existir nele. Se um efeito não fizer nada, escolha outro.
 - O K585 da revisão `320F:5000` também é detectado, mas não foi testado.
 
+## Mitra K551-1 (Sinowealth 258A:002A) — experimental
+
+Essa revisão do Mitra usa outro chip e aparece num painel próprio. O painel abre **só lendo**: o botão **Ler** mostra os valores atuais (efeito, cor, velocidade, brilho, direção). Para confirmar o mapa, mude algo com as teclas Fn, clique em **Ler** e veja se o campo certo mudou. Só então marque **Liberar escrita**.
+
+A escrita lê o "report 10" inteiro, troca só os bytes 1 a 5, grava, lê de novo e confere. Um backup do original é salvo na primeira leitura (botão **Restaurar original**). O report 5, que é o canal do bootloader desse chip, nunca é escrito. O mapa dos bytes veio do projeto [Redragon Control Center](https://github.com/ehyenmanft/redragon-control-center), e os alertas de segurança do [Alienware Toolkit for Linux](https://github.com/jmetrimiranda/alienware_toolkit_linux).
+
 ## Créditos e licença
 
 O protocolo foi portado do [rgb_keyboard](https://github.com/dokutan/rgb_keyboard) (dokutan), que é GPL-3.0. Este app segue a mesma licença (veja `LICENSE`). Não tem suporte da Redragon e é baseado em engenharia reversa. Use por sua conta.

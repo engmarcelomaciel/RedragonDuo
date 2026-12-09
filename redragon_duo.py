@@ -23,7 +23,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -195,6 +195,151 @@ CONFIG_PADRAO = {
 }
 
 # ---------------------------------------------------------------------------
+# Sinowealth 258A:002A (Mitra K551-1 e outros) - EXPERIMENTAL
+# Mapa do "report 10" (feature, 42 bytes com o ID) segundo o projeto
+# Redragon Control Center (github.com/ehyenmanft/redragon-control-center):
+#   [0]=0x0A  [1]=efeito 0-18  [2]=cor 0-8 (8=multicolorido)
+#   [3]=velocidade 0-5  [4]=brilho 0-5  [5]=direcao 0-1
+# Escrita = ler o report inteiro, trocar SO os bytes 1-5, gravar de volta.
+# O report 5 e o canal do bootloader (ISP) desse chip: NUNCA e escrito.
+# ---------------------------------------------------------------------------
+SINO_IDS = {(0x258A, 0x002A): "Sinowealth 258A:002A (Mitra K551-1)"}
+SINO_REPORT = 0x0A
+SINO_LEN = 42
+SINO_REPORTS_PROIBIDOS = {0x05}
+SINO_CORES = ["Vermelho", "Laranja", "Amarelo", "Verde", "Ciano", "Azul", "Roxo", "Branco", "Multicolorido"]
+SINO_EFEITO_MAX = 18
+SINO_VELOC_MAX = 5
+SINO_BRILHO_MAX = 5
+
+CONFIG_SINO_PADRAO = {
+    "nome": "",
+    "efeito": 0,
+    "cor": 0,
+    "velocidade": 3,
+    "brilho": 5,
+    "direcao": 0,
+}
+
+
+def sino_decodificar(raw):
+    raw = list(raw)
+    if len(raw) < 6 or raw[0] != SINO_REPORT:
+        raise ValueError("report 10 invalido: %s" % _hex(raw[:8]))
+    return {"efeito": raw[1], "cor": raw[2], "velocidade": raw[3], "brilho": raw[4], "direcao": raw[5]}
+
+
+def sino_patch(atual, cfg):
+    """Copia do report atual com SO os bytes 1-5 trocados."""
+    buf = list(atual)
+    if len(buf) != SINO_LEN or buf[0] != SINO_REPORT:
+        raise ValueError("report 10 lido com tamanho/ID inesperado (%d bytes, ID %02X) - escrita cancelada"
+                         % (len(buf), buf[0] if buf else -1))
+    buf[1] = max(0, min(SINO_EFEITO_MAX, int(cfg["efeito"])))
+    buf[2] = max(0, min(len(SINO_CORES) - 1, int(cfg["cor"])))
+    buf[3] = max(0, min(SINO_VELOC_MAX, int(cfg["velocidade"])))
+    buf[4] = max(0, min(SINO_BRILHO_MAX, int(cfg["brilho"])))
+    buf[5] = max(0, min(1, int(cfg["direcao"])))
+    return buf
+
+
+def _hex(b):
+    return " ".join("%02X" % x for x in b)
+
+
+def _sino_ler_path(hid, path):
+    dev = hid.device()
+    dev.open_path(path)
+    try:
+        r = dev.get_feature_report(SINO_REPORT, SINO_LEN)
+        return list(r)
+    finally:
+        dev.close()
+
+
+def listar_sino(hid):
+    """Acha os teclados 258A:002A e, em cada um, a colecao que responde ao report 10 com 42 bytes.
+    Isso so LE (GET_FEATURE), nao altera nada no teclado."""
+    achados = {}
+    for (vid, pid), desc in SINO_IDS.items():
+        for d in hid.enumerate(vid, pid):
+            if d.get("interface_number", -1) not in (1, -1):
+                continue
+            if (d.get("usage_page", 0) or 0) < 0xFF00:
+                continue
+            chave = _chave_dispositivo(d["path"])
+            if chave in achados:
+                continue
+            try:
+                raw = _sino_ler_path(hid, d["path"])
+            except Exception:
+                continue
+            if len(raw) == SINO_LEN and raw[0] == SINO_REPORT:
+                achados[chave] = {
+                    "tipo": "sino", "chave": chave, "path": d["path"], "vid": vid, "pid": pid,
+                    "descricao": desc, "produto": (d.get("product_string") or "").strip(),
+                    "usage_page": d.get("usage_page", 0) or 0, "usage": d.get("usage", 0) or 0,
+                    "_nota": 9,
+                }
+    return list(achados.values())
+
+
+def _backup_path(chave):
+    import hashlib
+    h = hashlib.sha1(chave.encode()).hexdigest()[:10]
+    return os.path.join(os.path.dirname(_config_path()), "backup_258A_002A_%s.json" % h)
+
+
+def sino_ler(teclado):
+    """Le o report 10. Na primeira leitura salva um backup do original."""
+    raw = _sino_ler_path(_hid(), teclado["path"])
+    bp = _backup_path(teclado["chave"])
+    if not os.path.exists(bp):
+        with open(bp, "w", encoding="utf-8") as f:
+            json.dump({"chave": teclado["chave"], "data": time.strftime("%Y-%m-%d %H:%M:%S"),
+                       "report_0a": raw}, f, indent=2)
+    return raw
+
+
+def _sino_gravar(path, buf):
+    if not buf or buf[0] in SINO_REPORTS_PROIBIDOS or buf[0] != SINO_REPORT or len(buf) != SINO_LEN:
+        raise RuntimeError("escrita bloqueada por seguranca (report %02X, %d bytes)" % (buf[0], len(buf)))
+    hid = _hid()
+    dev = hid.device()
+    dev.open_path(path)
+    try:
+        n = dev.send_feature_report(bytes(buf))
+        if n < 0:
+            raise IOError("falha no SET_FEATURE")
+    finally:
+        dev.close()
+
+
+def sino_aplicar(teclado, cfg, log=print):
+    atual = sino_ler(teclado)
+    novo = sino_patch(atual, cfg)
+    if novo == atual:
+        log("  nada mudou")
+        return True
+    log("  antes: %s" % _hex(atual[:8]))
+    _sino_gravar(teclado["path"], novo)
+    time.sleep(0.15)
+    depois = _sino_ler_path(_hid(), teclado["path"])
+    log("  agora: %s" % _hex(depois[:8]))
+    ok = depois[1:6] == novo[1:6]
+    log("  conferido: OK" if ok else "  AVISO: o teclado nao guardou os valores enviados")
+    return ok
+
+
+def sino_restaurar(teclado, log=print):
+    bp = _backup_path(teclado["chave"])
+    with open(bp, "r", encoding="utf-8") as f:
+        orig = json.load(f)["report_0a"]
+    _sino_gravar(teclado["path"], list(orig))
+    log("  report 10 original restaurado (%s)" % _hex(orig[:8]))
+
+
+# ---------------------------------------------------------------------------
 # Acesso HID (pacote pip "hidapi")
 # ---------------------------------------------------------------------------
 
@@ -212,8 +357,13 @@ def _path_str(path):
 
 
 def _chave_dispositivo(path):
-    """Mesma chave para todas as colecoes HID do mesmo teclado (remove '&colNN')."""
-    return re.sub(r"&col[0-9a-f]{2}", "", _path_str(path), flags=re.I).lower()
+    """Mesma chave para todas as colecoes HID do mesmo teclado.
+    No Windows cada colecao tem '&colNN' e um indice proprio no fim da instancia
+    (ex.: #7&1c4d8b23&0&0002#) - os dois sao removidos/zerados."""
+    s = re.sub(r"&col[0-9a-f]{2}", "", _path_str(path), flags=re.I)
+    s = re.sub(r"(#[0-9a-f]+&[0-9a-f]+&[0-9a-f]+&)[0-9a-f]{4}(#)", r"\g<1>0000\2", s, flags=re.I)
+    s = re.sub(r"\\kbd$", "", s, flags=re.I)
+    return s.lower()
 
 
 def listar_teclados():
@@ -233,6 +383,7 @@ def listar_teclados():
             if atual is None or nota > atual["_nota"]:
                 grupos[chave] = {
                     "_nota": nota,
+                    "tipo": "sonix",
                     "chave": chave,
                     "path": d["path"],
                     "vid": vid,
@@ -242,7 +393,9 @@ def listar_teclados():
                     "usage_page": up,
                     "usage": d.get("usage", 0) or 0,
                 }
-    return sorted(grupos.values(), key=lambda x: x["chave"])
+    for t in listar_sino(hid):
+        grupos[t["chave"]] = t
+    return sorted(grupos.values(), key=lambda x: (x["tipo"], x["chave"]))
 
 
 def diagnostico():
@@ -263,7 +416,15 @@ def diagnostico():
                          d.get("usage_page", 0) or 0, d.get("usage", 0) or 0,
                          (d.get("manufacturer_string") or "").strip(), (d.get("product_string") or "").strip()))
         linhas.append("      %s" % _path_str(d.get("path", b"")))
-    linhas += ["", "* = teclado reconhecido pelo app"]
+    linhas += ["", "* = teclado reconhecido pelo app", ""]
+    try:
+        for t in listar_sino(hid):
+            raw = _sino_ler_path(hid, t["path"])
+            linhas.append("Sinowealth %s" % _path_str(t["path"]))
+            linhas.append("  report 10 (%d bytes): %s" % (len(raw), _hex(raw)))
+            linhas.append("  decodificado: %s" % sino_decodificar(raw))
+    except Exception as e:
+        linhas.append("Leitura Sinowealth falhou: %s" % e)
     desktop = os.path.join(os.environ.get("USERPROFILE") or os.path.expanduser("~"), "Desktop")
     if not os.path.isdir(desktop):
         desktop = os.path.expanduser("~")
@@ -344,7 +505,13 @@ def cli_apply():
             continue
         print("Aplicando em %s..." % (cfg.get("nome") or t["chave"]))
         try:
-            enviar(t["path"], pacotes_config(cfg))
+            if t["tipo"] == "sino":
+                if not cfg.get("escrita_liberada"):
+                    print("  (Sinowealth: escrita nao liberada, pulando)")
+                    continue
+                sino_aplicar(t, cfg)
+            else:
+                enviar(t["path"], pacotes_config(cfg))
         except Exception as e:
             print("  ERRO:", e)
             rc = 1
@@ -507,7 +674,144 @@ def gui():
             return
         log("%d teclado(s) encontrado(s)." % len(teclados))
         for i, t in enumerate(teclados, 1):
-            paineis.append(Painel(corpo, t, i))
+            if t["tipo"] == "sino":
+                paineis.append(PainelSino(corpo, t, i))
+            else:
+                paineis.append(Painel(corpo, t, i))
+
+    class PainelSino:
+        """Mitra K551-1 / Sinowealth 258A:002A - so le ate a escrita ser liberada."""
+
+        def __init__(self, master, teclado, indice):
+            self.t = teclado
+            cfg = dict(CONFIG_SINO_PADRAO)
+            cfg.update(salvos.get(teclado["chave"], {}))
+            if not cfg["nome"]:
+                cfg["nome"] = "Teclado %d (Sinowealth)" % indice
+            self.var_nome = tk.StringVar(value=cfg["nome"])
+            self.var_efeito = tk.IntVar(value=cfg["efeito"])
+            self.var_cor = tk.StringVar(value=SINO_CORES[min(int(cfg["cor"]), len(SINO_CORES) - 1)])
+            self.var_veloc = tk.IntVar(value=cfg["velocidade"])
+            self.var_brilho = tk.IntVar(value=cfg["brilho"])
+            self.var_dir = tk.IntVar(value=cfg["direcao"])
+            self.var_liberada = tk.BooleanVar(value=bool(cfg.get("escrita_liberada", False)))
+            self.var_bytes = tk.StringVar(value="report 10: (clique em Ler)")
+
+            f = ttk.LabelFrame(master, padding=8)
+            f.pack(side="left", fill="both", expand=True, padx=4, pady=4)
+            self.frame = f
+            r = 0
+            ttk.Label(f, text="Nome:").grid(row=r, column=0, sticky="w")
+            ttk.Entry(f, textvariable=self.var_nome, width=22).grid(row=r, column=1, columnspan=2, sticky="we")
+            r += 1
+            ttk.Label(f, text="%04X:%04X  Sinowealth (experimental)" % (teclado["vid"], teclado["pid"]),
+                      foreground="#666").grid(row=r, column=0, columnspan=3, sticky="w")
+            r += 1
+            ttk.Label(f, text="Efeito (0-18):").grid(row=r, column=0, sticky="w", pady=(6, 0))
+            ttk.Spinbox(f, from_=0, to=SINO_EFEITO_MAX, textvariable=self.var_efeito, width=5,
+                        state="readonly").grid(row=r, column=1, sticky="w", pady=(6, 0))
+            r += 1
+            ttk.Label(f, text="Cor:").grid(row=r, column=0, sticky="w")
+            ttk.Combobox(f, textvariable=self.var_cor, values=SINO_CORES, state="readonly",
+                         width=16).grid(row=r, column=1, columnspan=2, sticky="w")
+            r += 1
+            ttk.Label(f, text="Brilho:").grid(row=r, column=0, sticky="w")
+            tk.Scale(f, from_=0, to=SINO_BRILHO_MAX, orient="horizontal",
+                     variable=self.var_brilho).grid(row=r, column=1, columnspan=2, sticky="we")
+            r += 1
+            ttk.Label(f, text="Velocidade:").grid(row=r, column=0, sticky="w")
+            tk.Scale(f, from_=0, to=SINO_VELOC_MAX, orient="horizontal",
+                     variable=self.var_veloc).grid(row=r, column=1, columnspan=2, sticky="we")
+            r += 1
+            ttk.Label(f, text="Direcao:").grid(row=r, column=0, sticky="w")
+            ttk.Spinbox(f, from_=0, to=1, textvariable=self.var_dir, width=4,
+                        state="readonly").grid(row=r, column=1, sticky="w")
+            r += 1
+            ttk.Label(f, textvariable=self.var_bytes, foreground="#666",
+                      font=("Consolas", 8)).grid(row=r, column=0, columnspan=3, sticky="w", pady=(6, 0))
+            r += 1
+            ttk.Checkbutton(f, text="Liberar escrita (experimental)", variable=self.var_liberada,
+                            command=self.avisar).grid(row=r, column=0, columnspan=3, sticky="w")
+            r += 1
+            bf = ttk.Frame(f)
+            bf.grid(row=r, column=0, columnspan=3, sticky="we", pady=(8, 0))
+            ttk.Button(bf, text="Ler", command=self.ler).pack(side="left")
+            ttk.Button(bf, text="Restaurar original", command=self.restaurar).pack(side="left", padx=4)
+            self.btn_aplicar = ttk.Button(bf, text="Aplicar", command=self.aplicar)
+            self.btn_aplicar.pack(side="right")
+            f.columnconfigure(1, weight=1)
+            self.ler(quieto=True)
+
+        def avisar(self):
+            if self.var_liberada.get():
+                ok = messagebox.askyesno(
+                    APP_NAME,
+                    "A escrita neste teclado e experimental.\n\n"
+                    "Antes, confirme com o botao Ler que os valores mudam quando voce usa as teclas Fn "
+                    "(brilho, velocidade, efeito).\n\n"
+                    "O app so altera os bytes 1 a 5 do report 10, confere o resultado e guarda um backup "
+                    "do original (botao Restaurar original). O report 5 (bootloader) nunca e escrito.\n\n"
+                    "Liberar a escrita?", parent=root)
+                self.var_liberada.set(ok)
+
+        def ler(self, quieto=False):
+            try:
+                raw = sino_ler(self.t)
+                v = sino_decodificar(raw)
+            except Exception as e:
+                log("  ERRO ao ler '%s': %s" % (self.var_nome.get(), e))
+                return
+            self.var_efeito.set(v["efeito"])
+            self.var_cor.set(SINO_CORES[v["cor"]] if v["cor"] < len(SINO_CORES) else SINO_CORES[0])
+            self.var_veloc.set(min(v["velocidade"], SINO_VELOC_MAX))
+            self.var_brilho.set(min(v["brilho"], SINO_BRILHO_MAX))
+            self.var_dir.set(min(v["direcao"], 1))
+            self.var_bytes.set("report 10: " + _hex(raw[:12]))
+            if not quieto:
+                log("Lido de '%s': efeito=%d cor=%d veloc=%d brilho=%d dir=%d   [%s]"
+                    % (self.var_nome.get(), v["efeito"], v["cor"], v["velocidade"], v["brilho"],
+                       v["direcao"], _hex(raw[:8])))
+
+        def config(self):
+            return {
+                "nome": self.var_nome.get().strip(),
+                "efeito": int(self.var_efeito.get()),
+                "cor": SINO_CORES.index(self.var_cor.get()) if self.var_cor.get() in SINO_CORES else 0,
+                "velocidade": int(self.var_veloc.get()),
+                "brilho": int(self.var_brilho.get()),
+                "direcao": int(self.var_dir.get()),
+                "escrita_liberada": bool(self.var_liberada.get()),
+            }
+
+        def aplicar(self, salvar=True):
+            cfg = self.config()
+            if salvar:
+                salvos[self.t["chave"]] = cfg
+                salvar_config(salvos)
+            if not cfg["escrita_liberada"]:
+                log("'%s': escrita nao liberada (so leitura). Nome salvo." % cfg["nome"])
+                return True
+            log("Aplicando em '%s'..." % cfg["nome"])
+            try:
+                ok = sino_aplicar(self.t, cfg, log)
+                self.ler(quieto=True)
+                return ok
+            except Exception as e:
+                log("  ERRO: %s" % e)
+                return False
+
+        def restaurar(self):
+            if not messagebox.askyesno(APP_NAME, "Gravar de volta o report 10 original (backup da "
+                                                 "primeira leitura)?", parent=root):
+                return
+            try:
+                sino_restaurar(self.t, log)
+                self.ler(quieto=True)
+            except Exception as e:
+                log("  ERRO: %s" % e)
+
+        def identificar(self):
+            pass
 
     def aplicar_todos():
         ok = all(p.aplicar() for p in paineis)
