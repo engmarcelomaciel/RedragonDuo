@@ -11,7 +11,8 @@ Somente pacotes de ILUMINACAO sao enviados (modo, cor, brilho, velocidade,
 direcao e perfil ativo). Nada de remapeamento de teclas nem macros.
 
 Uso:
-    redragon_duo.exe            abre a janela
+    redragon_duo.exe            abre a janela (e o icone na bandeja)
+    redragon_duo.exe --bandeja  inicia escondido na bandeja (usado no inicio do Windows)
     redragon_duo.exe --apply    aplica a configuracao salva e sai (bom p/ iniciar com o Windows)
     redragon_duo.exe --list     lista os teclados encontrados e sai
 """
@@ -23,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "1.2.0"
+APP_VERSION = "2.0.0"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -96,6 +97,15 @@ MODOS = {
     "Desligado": 0x13,
 }
 DIRECOES = {"Padrao": None, "Esquerda": "left", "Direita": "right"}
+# Alguns modelos (ex.: Mitra RGB 320F:5000) esperam os canais em outra ordem.
+ORDENS_COR = ["RGB", "GRB", "RBG", "BGR", "BRG", "GBR"]
+
+
+def reordenar_cor(r, g, b, ordem):
+    """Converte a cor escolhida (r,g,b) para a ordem de bytes que o teclado espera."""
+    v = {"R": r, "G": g, "B": b}
+    ordem = ordem if ordem in ORDENS_COR else "RGB"
+    return v[ordem[0]], v[ordem[1]], v[ordem[2]]
 
 
 def _checksum(pkt):
@@ -169,10 +179,18 @@ def pacotes_config(cfg):
         raise ValueError("perfil deve ser 1, 2 ou 3")
     cor = cfg.get("cor", "#ff0000").lstrip("#")
     r, g, b = int(cor[0:2], 16), int(cor[2:4], 16), int(cor[4:6], 16)
+    r, g, b = reordenar_cor(r, g, b, cfg.get("ordem_cor", "RGB"))
+    brilho_max = max(1, min(BRILHO_MAX, int(cfg.get("brilho_max", BRILHO_MAX))))
     seq = []
+    if not cfg.get("ligado", True):
+        # Desligado: so troca o efeito para "Desligado"; o resto fica guardado no teclado
+        seq += pacotes_modo(p, "Desligado")
+        if cfg.get("ativar_perfil", True):
+            seq += pacotes_perfil_ativo(p)
+        return seq
     seq += pacotes_modo(p, cfg.get("modo", "Cor fixa"))
     seq += pacotes_cor(p, r, g, b, bool(cfg.get("arcoiris", False)))
-    seq += pacotes_brilho(p, int(cfg.get("brilho", BRILHO_MAX)))
+    seq += pacotes_brilho(p, min(int(cfg.get("brilho", brilho_max)), brilho_max))
     seq += pacotes_velocidade(p, int(cfg.get("velocidade", 1)))
     seq += pacotes_direcao(p, DIRECOES.get(cfg.get("direcao", "Padrao")))
     if cfg.get("ativar_perfil", True):
@@ -192,6 +210,9 @@ CONFIG_PADRAO = {
     "velocidade": 1,
     "direcao": "Padrao",
     "ativar_perfil": True,
+    "ordem_cor": "RGB",
+    "brilho_max": 5,
+    "ligado": True,
 }
 
 # ---------------------------------------------------------------------------
@@ -479,6 +500,496 @@ def salvar_config(dados):
 
 
 # ---------------------------------------------------------------------------
+# Nucleo: estado unico dos teclados, usado pela janela e pela ponte MQTT
+# ---------------------------------------------------------------------------
+import threading
+
+
+def cfg_teclado(salvos, teclado):
+    base = dict(CONFIG_SINO_PADRAO if teclado["tipo"] == "sino" else CONFIG_PADRAO)
+    base.update(salvos.get(teclado["chave"], {}))
+    return base
+
+
+class Nucleo:
+    """Guarda a configuracao, aplica nos teclados (com trava) e avisa quem estiver ouvindo."""
+
+    def __init__(self, log=print):
+        self.log = log
+        self.trava = threading.RLock()
+        self.salvos = carregar_config()
+        self.teclados = []
+        self.ouvintes = []   # funcoes(chave, origem)
+
+    def atualizar_lista(self):
+        with self.trava:
+            self.teclados = listar_teclados()
+            return list(self.teclados)
+
+    def teclado(self, chave):
+        for t in self.teclados:
+            if t["chave"] == chave:
+                return t
+        return None
+
+    def config(self, teclado):
+        with self.trava:
+            return cfg_teclado(self.salvos, teclado)
+
+    def salvar(self):
+        with self.trava:
+            salvar_config(self.salvos)
+
+    def guardar(self, teclado, cfg, origem="gui"):
+        """So salva (sem mexer no teclado) e avisa os ouvintes."""
+        with self.trava:
+            self.salvos[teclado["chave"]] = dict(cfg)
+            salvar_config(self.salvos)
+        self._avisar(teclado["chave"], origem)
+
+    def aplicar(self, teclado, cfg, origem="gui", salvar=True):
+        with self.trava:
+            if teclado["tipo"] == "sino":
+                if not cfg.get("escrita_liberada"):
+                    ok = True
+                else:
+                    ok = sino_aplicar(teclado, cfg, self.log)
+            else:
+                enviar(teclado["path"], pacotes_config(cfg), self.log)
+                ok = True
+            if salvar:
+                self.salvos[teclado["chave"]] = dict(cfg)
+                salvar_config(self.salvos)
+        if salvar:
+            self._avisar(teclado["chave"], origem)
+        return ok
+
+    def enviar_pacotes(self, teclado, pacotes):
+        with self.trava:
+            enviar(teclado["path"], pacotes, self.log)
+
+    def _avisar(self, chave, origem):
+        for f in list(self.ouvintes):
+            try:
+                f(chave, origem)
+            except Exception as e:
+                self.log("  aviso: %s" % e)
+
+
+# ---------------------------------------------------------------------------
+# Senha protegida com DPAPI do Windows (so o seu usuario consegue ler)
+# ---------------------------------------------------------------------------
+
+
+def _dpapi(dados, proteger):
+    import ctypes
+    from ctypes import wintypes
+
+    class BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    buf = ctypes.create_string_buffer(dados, len(dados))
+    entrada = BLOB(len(dados), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    saida = BLOB()
+    crypt32, kernel32 = ctypes.windll.crypt32, ctypes.windll.kernel32
+    fn = crypt32.CryptProtectData if proteger else crypt32.CryptUnprotectData
+    ok = fn(ctypes.byref(entrada), None, None, None, None, 0x01, ctypes.byref(saida))
+    if not ok:
+        raise OSError("DPAPI falhou")
+    try:
+        return ctypes.string_at(saida.pbData, saida.cbData)
+    finally:
+        kernel32.LocalFree(saida.pbData)
+
+
+def proteger_senha(senha):
+    import base64
+    if not senha:
+        return ""
+    try:
+        return "dpapi:" + base64.b64encode(_dpapi(senha.encode("utf-8"), True)).decode()
+    except Exception:
+        return "plain:" + senha
+
+
+def ler_senha(valor):
+    import base64
+    if not valor:
+        return ""
+    if valor.startswith("dpapi:"):
+        try:
+            return _dpapi(base64.b64decode(valor[6:]), False).decode("utf-8")
+        except Exception:
+            return ""
+    if valor.startswith("plain:"):
+        return valor[6:]
+    return valor
+
+
+# ---------------------------------------------------------------------------
+# Ponte MQTT <-> Home Assistant (MQTT Discovery)
+# ---------------------------------------------------------------------------
+MQTT_PADRAO = {
+    "ativo": False,
+    "host": "",
+    "porta": 1883,
+    "usuario": "",
+    "senha": "",
+    "tls": False,
+    "tls_inseguro": False,
+    "prefixo_discovery": "homeassistant",
+    "topico_base": "redragonduo",
+    "aplicar_ao_iniciar": True,
+}
+EFEITOS_HA = [m for m in MODOS if m != "Desligado"]
+
+
+def mqtt_config(salvos):
+    c = dict(MQTT_PADRAO)
+    c.update(salvos.get("_mqtt", {}))
+    return c
+
+
+def id_teclado(chave):
+    import hashlib
+    return hashlib.sha1(chave.encode()).hexdigest()[:10]
+
+
+def brilho_para_ha(nivel, bmax):
+    bmax = max(1, int(bmax))
+    return int(round(max(0, min(nivel, bmax)) * 255.0 / bmax))
+
+
+def brilho_do_ha(valor255, bmax):
+    bmax = max(1, int(bmax))
+    nivel = int(round(max(0, min(255, int(valor255))) * bmax / 255.0))
+    return max(1, nivel) if valor255 > 0 else 0
+
+
+def estado_ha(cfg):
+    cor = cfg.get("cor", "#ff0000").lstrip("#")
+    r, g, b = int(cor[0:2], 16), int(cor[2:4], 16), int(cor[4:6], 16)
+    ligado = bool(cfg.get("ligado", True)) and cfg.get("modo") != "Desligado"
+    est = {
+        "state": "ON" if ligado else "OFF",
+        "brightness": brilho_para_ha(int(cfg.get("brilho", 5)), cfg.get("brilho_max", BRILHO_MAX)),
+        "color_mode": "rgb",
+        "color": {"r": r, "g": g, "b": b},
+        "effect": cfg.get("modo", "Cor fixa") if cfg.get("modo") in EFEITOS_HA else "Cor fixa",
+    }
+    return est
+
+
+def aplicar_comando_ha(cfg, cmd):
+    """Recebe a config atual e o JSON do HA; devolve a nova config."""
+    novo = dict(cfg)
+    if "color" in cmd and isinstance(cmd["color"], dict):
+        c = cmd["color"]
+        novo["cor"] = "#%02x%02x%02x" % (int(c.get("r", 0)), int(c.get("g", 0)), int(c.get("b", 0)))
+        novo["arcoiris"] = False
+    if "effect" in cmd and cmd["effect"] in EFEITOS_HA:
+        novo["modo"] = cmd["effect"]
+    if "brightness" in cmd:
+        nivel = brilho_do_ha(cmd["brightness"], novo.get("brilho_max", BRILHO_MAX))
+        if nivel == 0:
+            novo["ligado"] = False
+        else:
+            novo["brilho"] = nivel
+    st = str(cmd.get("state", "")).upper()
+    if st == "OFF":
+        novo["ligado"] = False
+    elif st == "ON":
+        novo["ligado"] = True
+        if novo.get("modo") == "Desligado":
+            novo["modo"] = "Cor fixa"
+    return novo
+
+
+class Ponte:
+    """Liga os teclados SONiX/Evision ao Home Assistant via MQTT Discovery."""
+
+    def __init__(self, nucleo, log=print, fabrica_cliente=None):
+        self.n = nucleo
+        self.log = log
+        self.cli = None
+        self.conectado = False
+        self.anunciados = set()
+        self.fabrica = fabrica_cliente or self._cliente_paho
+        self.ao_mudar_status = None
+        self._parar = threading.Event()
+        self._timer = None
+        nucleo.ouvintes.append(self._mudou)
+
+    # -- topicos --
+    def _c(self):
+        return mqtt_config(self.n.salvos)
+
+    def _base(self):
+        return self._c()["topico_base"].strip("/") or "redragonduo"
+
+    def t_status(self):
+        return "%s/status" % self._base()
+
+    def t_estado(self, tid):
+        return "%s/%s/state" % (self._base(), tid)
+
+    def t_cmd(self, tid):
+        return "%s/%s/set" % (self._base(), tid)
+
+    def t_arco_estado(self, tid):
+        return "%s/%s/rainbow/state" % (self._base(), tid)
+
+    def t_arco_cmd(self, tid):
+        return "%s/%s/rainbow/set" % (self._base(), tid)
+
+    # -- cliente paho --
+    def _cliente_paho(self, client_id):
+        import paho.mqtt.client as mqtt
+        try:
+            return mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
+        except AttributeError:
+            return mqtt.Client(client_id=client_id)
+
+    def iniciar(self):
+        c = self._c()
+        if not c["ativo"] or not c["host"]:
+            self.log("MQTT desativado (configure em 'MQTT / HA...').")
+            return False
+        import socket
+        cid = "redragonduo-%s" % socket.gethostname()
+        cli = self.fabrica(cid)
+        if c["usuario"]:
+            cli.username_pw_set(c["usuario"], ler_senha(c["senha"]))
+        cli.will_set(self.t_status(), "offline", qos=1, retain=True)
+        if c["tls"]:
+            cli.tls_set()
+            if c["tls_inseguro"]:
+                cli.tls_insecure_set(True)
+        cli.on_connect = self._on_connect
+        cli.on_disconnect = self._on_disconnect
+        cli.on_message = self._on_message
+        try:
+            cli.reconnect_delay_set(min_delay=2, max_delay=60)
+        except Exception:
+            pass
+        self.cli = cli
+        self._parar.clear()
+        self.log("MQTT: conectando em %s:%s..." % (c["host"], c["porta"]))
+        cli.connect_async(c["host"], int(c["porta"]), keepalive=60)
+        cli.loop_start()
+        self._agendar_varredura()
+        return True
+
+    def parar(self):
+        self._parar.set()
+        if self._timer:
+            self._timer.cancel()
+        if self.cli:
+            try:
+                self.cli.publish(self.t_status(), "offline", qos=1, retain=True)
+                self.cli.disconnect()
+                self.cli.loop_stop()
+            except Exception:
+                pass
+        self.cli = None
+        self.conectado = False
+        self._status()
+
+    def _status(self):
+        if self.ao_mudar_status:
+            try:
+                self.ao_mudar_status(self.conectado)
+            except Exception:
+                pass
+
+    @staticmethod
+    def _falhou(rc):
+        f = getattr(rc, "is_failure", None)
+        return bool(f) if f is not None else rc != 0
+
+    def _on_connect(self, client, userdata, flags, rc, properties=None):
+        if self._falhou(rc):
+            self.log("MQTT: conexao recusada (%s)" % rc)
+            self.conectado = False
+            self._status()
+            return
+        self.conectado = True
+        self.log("MQTT: conectado")
+        self.anunciados.clear()
+        client.publish(self.t_status(), "online", qos=1, retain=True)
+        self.anunciar_todos()
+        self._status()
+
+    def _on_disconnect(self, client, userdata, *args):
+        if self.conectado:
+            self.log("MQTT: desconectado (vai tentar de novo)")
+        self.conectado = False
+        self._status()
+
+    # -- discovery --
+    def _teclados_mqtt(self):
+        return [t for t in self.n.teclados if t["tipo"] == "sonix"]
+
+    def anunciar_todos(self):
+        for t in self._teclados_mqtt():
+            self.anunciar(t)
+
+    def anunciar(self, t):
+        if not self.cli:
+            return
+        c = self._c()
+        tid = id_teclado(t["chave"])
+        cfg = self.n.config(t)
+        nome = cfg.get("nome") or "Teclado %s" % tid[:4]
+        disp = {
+            "identifiers": ["redragonduo_%s" % tid],
+            "name": nome,
+            "manufacturer": "Redragon",
+            "model": "%04X:%04X" % (t["vid"], t["pid"]),
+            "sw_version": "%s %s" % (APP_NAME, APP_VERSION),
+        }
+        disponib = [{"topic": self.t_status(), "payload_available": "online",
+                     "payload_not_available": "offline"}]
+        luz = {
+            "name": None,
+            "unique_id": "redragonduo_%s_luz" % tid,
+            "schema": "json",
+            "command_topic": self.t_cmd(tid),
+            "state_topic": self.t_estado(tid),
+            "availability": disponib,
+            "supported_color_modes": ["rgb"],
+            "brightness": True,
+            "brightness_scale": 255,
+            "effect": True,
+            "effect_list": EFEITOS_HA,
+            "icon": "mdi:keyboard",
+            "device": disp,
+        }
+        arco = {
+            "name": "Multicolorido",
+            "unique_id": "redragonduo_%s_arcoiris" % tid,
+            "command_topic": self.t_arco_cmd(tid),
+            "state_topic": self.t_arco_estado(tid),
+            "availability": disponib,
+            "icon": "mdi:looks",
+            "device": disp,
+        }
+        pre = c["prefixo_discovery"].strip("/") or "homeassistant"
+        self.cli.publish("%s/light/redragonduo_%s/config" % (pre, tid), json.dumps(luz), qos=1, retain=True)
+        self.cli.publish("%s/switch/redragonduo_%s_arcoiris/config" % (pre, tid), json.dumps(arco),
+                         qos=1, retain=True)
+        self.cli.subscribe(self.t_cmd(tid), qos=1)
+        self.cli.subscribe(self.t_arco_cmd(tid), qos=1)
+        self.publicar_estado(t)
+        if t["chave"] not in self.anunciados:
+            self.log("MQTT: '%s' anunciado no HA" % nome)
+        self.anunciados.add(t["chave"])
+
+    def publicar_estado(self, t):
+        if not self.cli or not self.conectado or t["tipo"] != "sonix":
+            return
+        tid = id_teclado(t["chave"])
+        cfg = self.n.config(t)
+        self.cli.publish(self.t_estado(tid), json.dumps(estado_ha(cfg)), qos=1, retain=True)
+        self.cli.publish(self.t_arco_estado(tid), "ON" if cfg.get("arcoiris") else "OFF", qos=1, retain=True)
+
+    def _mudou(self, chave, origem):
+        t = self.n.teclado(chave)
+        if t:
+            self.publicar_estado(t)
+
+    # -- comandos do HA --
+    def _on_message(self, client, userdata, msg):
+        try:
+            self._tratar(msg.topic, msg.payload.decode("utf-8", "replace"))
+        except Exception as e:
+            self.log("MQTT: erro ao tratar %s: %s" % (msg.topic, e))
+
+    def _tratar(self, topico, payload):
+        for t in self._teclados_mqtt():
+            tid = id_teclado(t["chave"])
+            if topico == self.t_cmd(tid):
+                cmd = json.loads(payload)
+                novo = aplicar_comando_ha(self.n.config(t), cmd)
+                self.log("HA -> '%s': %s" % (novo.get("nome") or tid, payload))
+                self.n.aplicar(t, novo, origem="mqtt")
+                return
+            if topico == self.t_arco_cmd(tid):
+                novo = dict(self.n.config(t))
+                novo["arcoiris"] = payload.strip().upper() == "ON"
+                novo["ligado"] = True
+                self.log("HA -> '%s': multicolorido %s" % (novo.get("nome") or tid, payload.strip()))
+                self.n.aplicar(t, novo, origem="mqtt")
+                return
+
+    # -- teclado plugado depois --
+    def _agendar_varredura(self):
+        if self._parar.is_set():
+            return
+        self._timer = threading.Timer(60.0, self._varrer)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def _varrer(self):
+        try:
+            antes = {t["chave"] for t in self.n.teclados}
+            self.n.atualizar_lista()
+            novos = [t for t in self._teclados_mqtt() if t["chave"] not in antes]
+            if novos and self.conectado:
+                for t in novos:
+                    self.anunciar(t)
+        except Exception as e:
+            self.log("MQTT: varredura falhou: %s" % e)
+        self._agendar_varredura()
+
+
+# ---------------------------------------------------------------------------
+# Windows: instancia unica e iniciar com o Windows
+# ---------------------------------------------------------------------------
+_MUTEX = None
+
+
+def instancia_unica():
+    """True se esta e a unica instancia aberta (Windows). Em outros sistemas sempre True."""
+    global _MUTEX
+    if os.name != "nt":
+        return True
+    import ctypes
+    _MUTEX = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\RedragonDuo_instancia")
+    return ctypes.windll.kernel32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
+
+
+def _comando_autostart():
+    if getattr(sys, "frozen", False):
+        return '"%s" --bandeja' % sys.executable
+    pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+    return '"%s" "%s" --bandeja' % (pyw if os.path.exists(pyw) else sys.executable, os.path.abspath(__file__))
+
+
+def autostart(ativar=None):
+    """Sem argumento: diz se esta ativo. True/False: liga/desliga (HKCU\\...\\Run)."""
+    if os.name != "nt":
+        return False
+    import winreg
+    chave = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, chave, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
+        if ativar is None:
+            try:
+                winreg.QueryValueEx(k, APP_NAME.replace(" ", ""))
+                return True
+            except FileNotFoundError:
+                return False
+        if ativar:
+            winreg.SetValueEx(k, APP_NAME.replace(" ", ""), 0, winreg.REG_SZ, _comando_autostart())
+        else:
+            try:
+                winreg.DeleteValue(k, APP_NAME.replace(" ", ""))
+            except FileNotFoundError:
+                pass
+        return ativar
+
+
+# ---------------------------------------------------------------------------
 # Modo linha de comando
 # ---------------------------------------------------------------------------
 
@@ -519,20 +1030,41 @@ def cli_apply():
 
 
 # ---------------------------------------------------------------------------
-# Interface grafica (Tkinter)
+# Interface grafica (Tkinter) + icone na bandeja (pystray)
 # ---------------------------------------------------------------------------
 
 
-def gui():
+def _icone_bandeja():
+    from PIL import Image, ImageDraw
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((2, 14, 62, 50), radius=8, fill=(200, 16, 32, 255))
+    for linha in range(3):
+        for col in range(6):
+            x, y = 8 + col * 9, 19 + linha * 9
+            d.rectangle((x, y, x + 6, y + 5), fill=(255, 255, 255, 230))
+    return img
+
+
+def gui(iniciar_oculto=False):
+    import queue
     import tkinter as tk
     from tkinter import ttk, colorchooser, messagebox
 
     root = tk.Tk()
     root.title("%s %s" % (APP_NAME, APP_VERSION))
-    root.minsize(560, 300)
+    root.minsize(600, 320)
 
-    salvos = carregar_config()
+    fila = queue.Queue()
     paineis = []
+
+    def log(msg):
+        fila.put(("log", msg))
+
+    nucleo = Nucleo(log=log)
+    ponte = Ponte(nucleo, log=log)
+    ponte.ao_mudar_status = lambda c: fila.put(("status", c))
+    nucleo.ouvintes.append(lambda chave, origem: fila.put(("mudou", chave, origem)))
 
     topo = ttk.Frame(root, padding=8)
     topo.pack(fill="x")
@@ -544,30 +1076,36 @@ def gui():
     log_box = tk.Text(rodape, height=7, state="disabled", font=("Consolas", 9))
     log_box.pack(fill="both", expand=True)
 
-    def log(msg):
+    def _escrever_log(msg):
         log_box.configure(state="normal")
-        log_box.insert("end", msg + "\n")
+        log_box.insert("end", time.strftime("%H:%M:%S ") + msg + "\n")
+        if int(log_box.index("end-1c").split(".")[0]) > 500:
+            log_box.delete("1.0", "100.0")
         log_box.see("end")
         log_box.configure(state="disabled")
-        root.update_idletasks()
 
+    var_status = tk.StringVar(value="MQTT: desligado")
+    lbl_status = None  # criado mais abaixo
+
+    # ------------------------------------------------------------------ paineis
     class Painel:
         def __init__(self, master, teclado, indice):
             self.t = teclado
-            cfg = dict(CONFIG_PADRAO)
-            cfg.update(salvos.get(teclado["chave"], {}))
+            cfg = nucleo.config(teclado)
             if not cfg["nome"]:
                 cfg["nome"] = "Teclado %d" % indice
-
-            self.var_nome = tk.StringVar(value=cfg["nome"])
-            self.var_modo = tk.StringVar(value=cfg["modo"] if cfg["modo"] in MODOS else "Cor fixa")
-            self.var_cor = tk.StringVar(value=cfg["cor"])
-            self.var_arco = tk.BooleanVar(value=cfg["arcoiris"])
-            self.var_brilho = tk.IntVar(value=cfg["brilho"])
-            self.var_veloc = tk.IntVar(value=cfg["velocidade"])
-            self.var_dir = tk.StringVar(value=cfg["direcao"] if cfg["direcao"] in DIRECOES else "Padrao")
-            self.var_perfil = tk.IntVar(value=cfg["profile"])
-            self.var_ativar = tk.BooleanVar(value=cfg["ativar_perfil"])
+            self.var_nome = tk.StringVar()
+            self.var_modo = tk.StringVar()
+            self.var_cor = tk.StringVar()
+            self.var_arco = tk.BooleanVar()
+            self.var_brilho = tk.IntVar()
+            self.var_veloc = tk.IntVar()
+            self.var_dir = tk.StringVar()
+            self.var_perfil = tk.IntVar()
+            self.var_ativar = tk.BooleanVar()
+            self.var_ordem = tk.StringVar()
+            self.var_bmax = tk.IntVar()
+            self.var_ligado = tk.BooleanVar()
 
             f = ttk.LabelFrame(master, padding=8)
             f.pack(side="left", fill="both", expand=True, padx=4, pady=4)
@@ -578,14 +1116,15 @@ def gui():
             ttk.Entry(f, textvariable=self.var_nome, width=22).grid(row=r, column=1, columnspan=2, sticky="we")
             r += 1
             info = "%04X:%04X  %s" % (teclado["vid"], teclado["pid"], teclado["produto"] or "")
-            ttk.Label(f, text=info, foreground="#666").grid(row=r, column=0, columnspan=3, sticky="w")
+            ttk.Label(f, text=info, foreground="#666").grid(row=r, column=0, columnspan=2, sticky="w")
+            ttk.Checkbutton(f, text="Ligado", variable=self.var_ligado).grid(row=r, column=2, sticky="e")
             r += 1
             ttk.Label(f, text="Efeito:").grid(row=r, column=0, sticky="w", pady=(6, 0))
-            ttk.Combobox(f, textvariable=self.var_modo, values=list(MODOS), state="readonly",
+            ttk.Combobox(f, textvariable=self.var_modo, values=EFEITOS_HA, state="readonly",
                          width=24).grid(row=r, column=1, columnspan=2, sticky="we", pady=(6, 0))
             r += 1
             ttk.Label(f, text="Cor:").grid(row=r, column=0, sticky="w")
-            self.amostra = tk.Label(f, width=4, relief="sunken", bg=self.var_cor.get())
+            self.amostra = tk.Label(f, width=4, relief="sunken")
             self.amostra.grid(row=r, column=1, sticky="w")
             ttk.Button(f, text="Escolher...", command=self.escolher_cor).grid(row=r, column=2, sticky="e")
             r += 1
@@ -593,8 +1132,9 @@ def gui():
                 row=r, column=0, columnspan=3, sticky="w")
             r += 1
             ttk.Label(f, text="Brilho:").grid(row=r, column=0, sticky="w")
-            tk.Scale(f, from_=BRILHO_MIN, to=BRILHO_MAX, orient="horizontal", variable=self.var_brilho,
-                     showvalue=True).grid(row=r, column=1, columnspan=2, sticky="we")
+            self.escala_brilho = tk.Scale(f, from_=BRILHO_MIN, to=BRILHO_MAX, orient="horizontal",
+                                          variable=self.var_brilho, showvalue=True)
+            self.escala_brilho.grid(row=r, column=1, columnspan=2, sticky="we")
             r += 1
             ttk.Label(f, text="Velocidade:").grid(row=r, column=0, sticky="w")
             tk.Scale(f, from_=VELOC_MIN, to=VELOC_MAX, orient="horizontal", variable=self.var_veloc,
@@ -609,11 +1149,43 @@ def gui():
                 row=r, column=1, sticky="w")
             ttk.Checkbutton(f, text="Ativar perfil", variable=self.var_ativar).grid(row=r, column=2, sticky="w")
             r += 1
+            af = ttk.Frame(f)
+            af.grid(row=r, column=0, columnspan=3, sticky="we", pady=(6, 0))
+            ttk.Label(af, text="Ordem das cores:", foreground="#666").pack(side="left")
+            ttk.Combobox(af, textvariable=self.var_ordem, values=ORDENS_COR, state="readonly",
+                         width=5).pack(side="left", padx=(2, 10))
+            ttk.Label(af, text="Brilho max.:", foreground="#666").pack(side="left")
+            ttk.Spinbox(af, from_=1, to=BRILHO_MAX, textvariable=self.var_bmax, width=3, state="readonly",
+                        command=self.mudar_bmax).pack(side="left", padx=2)
+            r += 1
             bf = ttk.Frame(f)
             bf.grid(row=r, column=0, columnspan=3, sticky="we", pady=(8, 0))
             ttk.Button(bf, text="Identificar", command=self.identificar).pack(side="left")
             ttk.Button(bf, text="Aplicar", command=self.aplicar).pack(side="right")
             f.columnconfigure(1, weight=1)
+            self.carregar(cfg)
+
+        def carregar(self, cfg):
+            self.var_nome.set(cfg["nome"])
+            self.var_modo.set(cfg["modo"] if cfg["modo"] in EFEITOS_HA else "Cor fixa")
+            self.var_cor.set(cfg["cor"])
+            self.amostra.configure(bg=cfg["cor"])
+            self.var_arco.set(cfg["arcoiris"])
+            self.var_veloc.set(cfg["velocidade"])
+            self.var_dir.set(cfg["direcao"] if cfg["direcao"] in DIRECOES else "Padrao")
+            self.var_perfil.set(cfg["profile"])
+            self.var_ativar.set(cfg["ativar_perfil"])
+            self.var_ordem.set(cfg["ordem_cor"] if cfg["ordem_cor"] in ORDENS_COR else "RGB")
+            self.var_bmax.set(max(1, min(BRILHO_MAX, int(cfg["brilho_max"]))))
+            self.var_ligado.set(bool(cfg.get("ligado", True)))
+            self.mudar_bmax()
+            self.var_brilho.set(min(int(cfg["brilho"]), int(self.var_bmax.get())))
+
+        def mudar_bmax(self):
+            m = int(self.var_bmax.get())
+            self.escala_brilho.configure(to=m)
+            if self.var_brilho.get() > m:
+                self.var_brilho.set(m)
 
         def escolher_cor(self):
             c = colorchooser.askcolor(color=self.var_cor.get(), parent=root, title="Cor do teclado")
@@ -632,60 +1204,39 @@ def gui():
                 "velocidade": int(self.var_veloc.get()),
                 "direcao": self.var_dir.get(),
                 "ativar_perfil": bool(self.var_ativar.get()),
+                "ordem_cor": self.var_ordem.get(),
+                "brilho_max": int(self.var_bmax.get()),
+                "ligado": bool(self.var_ligado.get()),
             }
 
         def aplicar(self, salvar=True):
             cfg = self.config()
-            log("Aplicando em '%s'..." % (cfg["nome"] or self.t["chave"]))
+            _escrever_log("Aplicando em '%s'..." % (cfg["nome"] or self.t["chave"]))
             try:
-                enviar(self.t["path"], pacotes_config(cfg), log)
-                if salvar:
-                    salvos[self.t["chave"]] = cfg
-                    salvar_config(salvos)
+                nucleo.aplicar(self.t, cfg, origem="gui", salvar=salvar)
                 return True
             except Exception as e:
-                log("  ERRO: %s" % e)
+                _escrever_log("  ERRO: %s" % e)
                 return False
 
         def identificar(self):
-            """Pisca o teclado em branco por 2 s e volta para a configuracao da tela."""
-            nome = self.var_nome.get() or "teclado"
-            log("Identificando '%s' (pisca branco)..." % nome)
+            _escrever_log("Identificando '%s' (pisca branco)..." % (self.var_nome.get() or "teclado"))
             p = int(self.var_perfil.get())
             try:
-                seq = pacotes_modo(p, "Cor fixa") + pacotes_cor(p, 255, 255, 255) + pacotes_brilho(p, BRILHO_MAX)
-                enviar(self.t["path"], seq, log)
+                seq = pacotes_modo(p, "Cor fixa") + pacotes_cor(p, 255, 255, 255) + \
+                    pacotes_brilho(p, int(self.var_bmax.get()))
+                nucleo.enviar_pacotes(self.t, seq)
             except Exception as e:
-                log("  ERRO: %s" % e)
+                _escrever_log("  ERRO: %s" % e)
                 return
             root.after(2000, lambda: self.aplicar(salvar=False))
-
-    def montar():
-        for p in paineis:
-            p.frame.destroy()
-        paineis.clear()
-        try:
-            teclados = listar_teclados()
-        except Exception as e:
-            messagebox.showerror(APP_NAME, str(e))
-            return
-        if not teclados:
-            log("Nenhum teclado compativel encontrado. Feche os apps oficiais da Redragon e clique em Atualizar.")
-            return
-        log("%d teclado(s) encontrado(s)." % len(teclados))
-        for i, t in enumerate(teclados, 1):
-            if t["tipo"] == "sino":
-                paineis.append(PainelSino(corpo, t, i))
-            else:
-                paineis.append(Painel(corpo, t, i))
 
     class PainelSino:
         """Mitra K551-1 / Sinowealth 258A:002A - so le ate a escrita ser liberada."""
 
         def __init__(self, master, teclado, indice):
             self.t = teclado
-            cfg = dict(CONFIG_SINO_PADRAO)
-            cfg.update(salvos.get(teclado["chave"], {}))
+            cfg = nucleo.config(teclado)
             if not cfg["nome"]:
                 cfg["nome"] = "Teclado %d (Sinowealth)" % indice
             self.var_nome = tk.StringVar(value=cfg["nome"])
@@ -737,10 +1288,12 @@ def gui():
             bf.grid(row=r, column=0, columnspan=3, sticky="we", pady=(8, 0))
             ttk.Button(bf, text="Ler", command=self.ler).pack(side="left")
             ttk.Button(bf, text="Restaurar original", command=self.restaurar).pack(side="left", padx=4)
-            self.btn_aplicar = ttk.Button(bf, text="Aplicar", command=self.aplicar)
-            self.btn_aplicar.pack(side="right")
+            ttk.Button(bf, text="Aplicar", command=self.aplicar).pack(side="right")
             f.columnconfigure(1, weight=1)
             self.ler(quieto=True)
+
+        def carregar(self, cfg):
+            pass
 
         def avisar(self):
             if self.var_liberada.get():
@@ -756,10 +1309,11 @@ def gui():
 
         def ler(self, quieto=False):
             try:
-                raw = sino_ler(self.t)
+                with nucleo.trava:
+                    raw = sino_ler(self.t)
                 v = sino_decodificar(raw)
             except Exception as e:
-                log("  ERRO ao ler '%s': %s" % (self.var_nome.get(), e))
+                _escrever_log("  ERRO ao ler '%s': %s" % (self.var_nome.get(), e))
                 return
             self.var_efeito.set(v["efeito"])
             self.var_cor.set(SINO_CORES[v["cor"]] if v["cor"] < len(SINO_CORES) else SINO_CORES[0])
@@ -768,9 +1322,9 @@ def gui():
             self.var_dir.set(min(v["direcao"], 1))
             self.var_bytes.set("report 10: " + _hex(raw[:12]))
             if not quieto:
-                log("Lido de '%s': efeito=%d cor=%d veloc=%d brilho=%d dir=%d   [%s]"
-                    % (self.var_nome.get(), v["efeito"], v["cor"], v["velocidade"], v["brilho"],
-                       v["direcao"], _hex(raw[:8])))
+                _escrever_log("Lido de '%s': efeito=%d cor=%d veloc=%d brilho=%d dir=%d   [%s]"
+                              % (self.var_nome.get(), v["efeito"], v["cor"], v["velocidade"], v["brilho"],
+                                 v["direcao"], _hex(raw[:8])))
 
         def config(self):
             return {
@@ -785,19 +1339,17 @@ def gui():
 
         def aplicar(self, salvar=True):
             cfg = self.config()
-            if salvar:
-                salvos[self.t["chave"]] = cfg
-                salvar_config(salvos)
             if not cfg["escrita_liberada"]:
-                log("'%s': escrita nao liberada (so leitura). Nome salvo." % cfg["nome"])
+                nucleo.guardar(self.t, cfg)
+                _escrever_log("'%s': escrita nao liberada (so leitura). Nome salvo." % cfg["nome"])
                 return True
-            log("Aplicando em '%s'..." % cfg["nome"])
+            _escrever_log("Aplicando em '%s'..." % cfg["nome"])
             try:
-                ok = sino_aplicar(self.t, cfg, log)
+                ok = nucleo.aplicar(self.t, cfg, origem="gui", salvar=salvar)
                 self.ler(quieto=True)
                 return ok
             except Exception as e:
-                log("  ERRO: %s" % e)
+                _escrever_log("  ERRO: %s" % e)
                 return False
 
         def restaurar(self):
@@ -805,34 +1357,226 @@ def gui():
                                                  "primeira leitura)?", parent=root):
                 return
             try:
-                sino_restaurar(self.t, log)
+                with nucleo.trava:
+                    sino_restaurar(self.t, log)
                 self.ler(quieto=True)
             except Exception as e:
-                log("  ERRO: %s" % e)
+                _escrever_log("  ERRO: %s" % e)
 
-        def identificar(self):
-            pass
+    # ------------------------------------------------------------------ acoes
+    def montar():
+        for p in paineis:
+            p.frame.destroy()
+        paineis.clear()
+        try:
+            teclados = nucleo.atualizar_lista()
+        except Exception as e:
+            messagebox.showerror(APP_NAME, str(e))
+            return
+        if not teclados:
+            _escrever_log("Nenhum teclado compativel encontrado. Feche os apps oficiais da Redragon e "
+                          "clique em Atualizar lista.")
+            return
+        _escrever_log("%d teclado(s) encontrado(s)." % len(teclados))
+        for i, t in enumerate(teclados, 1):
+            paineis.append((PainelSino if t["tipo"] == "sino" else Painel)(corpo, t, i))
+        if ponte.conectado:
+            ponte.anunciar_todos()
 
     def aplicar_todos():
         ok = all(p.aplicar() for p in paineis)
-        log("Concluido." if ok else "Concluido com erros.")
+        _escrever_log("Concluido." if ok else "Concluido com erros.")
 
-    ttk.Button(topo, text="Atualizar lista", command=montar).pack(side="left")
+    def aplicar_salvos():
+        for t in nucleo.teclados:
+            if t["chave"] in nucleo.salvos and t["tipo"] == "sonix":
+                try:
+                    nucleo.aplicar(t, nucleo.config(t), origem="inicio", salvar=False)
+                except Exception as e:
+                    _escrever_log("  ERRO ao aplicar config salva: %s" % e)
+
     def fazer_diagnostico():
         try:
-            arq = diagnostico()
-            log("Diagnostico salvo em: %s" % arq)
+            with nucleo.trava:
+                arq = diagnostico()
+            _escrever_log("Diagnostico salvo em: %s" % arq)
             if hasattr(os, "startfile"):
                 os.startfile(arq)
         except Exception as e:
-            log("  ERRO no diagnostico: %s" % e)
+            _escrever_log("  ERRO no diagnostico: %s" % e)
 
+    def janela_mqtt():
+        c = mqtt_config(nucleo.salvos)
+        w = tk.Toplevel(root)
+        w.title("MQTT / Home Assistant")
+        w.transient(root)
+        w.resizable(False, False)
+        fr = ttk.Frame(w, padding=12)
+        fr.pack(fill="both", expand=True)
+        v = {
+            "ativo": tk.BooleanVar(value=c["ativo"]),
+            "host": tk.StringVar(value=c["host"]),
+            "porta": tk.StringVar(value=str(c["porta"])),
+            "usuario": tk.StringVar(value=c["usuario"]),
+            "senha": tk.StringVar(value=ler_senha(c["senha"])),
+            "tls": tk.BooleanVar(value=c["tls"]),
+            "tls_inseguro": tk.BooleanVar(value=c["tls_inseguro"]),
+            "prefixo_discovery": tk.StringVar(value=c["prefixo_discovery"]),
+            "topico_base": tk.StringVar(value=c["topico_base"]),
+            "aplicar_ao_iniciar": tk.BooleanVar(value=c["aplicar_ao_iniciar"]),
+        }
+        try:
+            var_auto = tk.BooleanVar(value=autostart())
+        except Exception:
+            var_auto = tk.BooleanVar(value=False)
+        linhas = [
+            ("Servidor (IP ou nome):", "host", {}), ("Porta:", "porta", {"width": 8}),
+            ("Usuario:", "usuario", {}), ("Senha:", "senha", {"show": "*"}),
+            ("Prefixo do Discovery:", "prefixo_discovery", {}), ("Topico base:", "topico_base", {}),
+        ]
+        ttk.Checkbutton(fr, text="Ativar integracao com o Home Assistant (MQTT)",
+                        variable=v["ativo"]).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        for i, (rot, k, extra) in enumerate(linhas, 1):
+            ttk.Label(fr, text=rot).grid(row=i, column=0, sticky="w", pady=2)
+            ttk.Entry(fr, textvariable=v[k], width=extra.get("width", 30),
+                      show=extra.get("show", "")).grid(row=i, column=1, sticky="w", pady=2)
+        n = len(linhas) + 1
+        ttk.Checkbutton(fr, text="Usar TLS (normalmente porta 8883)", variable=v["tls"]).grid(
+            row=n, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        ttk.Checkbutton(fr, text="Aceitar certificado nao verificado (autoassinado)",
+                        variable=v["tls_inseguro"]).grid(row=n + 1, column=0, columnspan=2, sticky="w")
+        ttk.Checkbutton(fr, text="Aplicar a configuracao salva ao abrir o app",
+                        variable=v["aplicar_ao_iniciar"]).grid(row=n + 2, column=0, columnspan=2, sticky="w",
+                                                               pady=(8, 0))
+        ttk.Checkbutton(fr, text="Iniciar com o Windows (na bandeja)", variable=var_auto).grid(
+            row=n + 3, column=0, columnspan=2, sticky="w")
+        ttk.Label(fr, text="A senha fica guardada criptografada para o seu usuario do Windows.",
+                  foreground="#666").grid(row=n + 4, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        def salvar():
+            try:
+                porta = int(v["porta"].get())
+            except ValueError:
+                messagebox.showerror(APP_NAME, "Porta invalida.", parent=w)
+                return
+            novo = {k: (x.get() if not isinstance(x, tk.StringVar) else x.get().strip()) for k, x in v.items()}
+            novo["porta"] = porta
+            novo["senha"] = proteger_senha(v["senha"].get())
+            with nucleo.trava:
+                nucleo.salvos["_mqtt"] = novo
+                nucleo.salvar()
+            try:
+                autostart(bool(var_auto.get()))
+            except Exception as e:
+                _escrever_log("Nao consegui configurar o inicio com o Windows: %s" % e)
+            w.destroy()
+            ponte.parar()
+            if novo["ativo"]:
+                iniciar_ponte()
+
+        bf = ttk.Frame(fr)
+        bf.grid(row=n + 5, column=0, columnspan=2, sticky="e", pady=(12, 0))
+        ttk.Button(bf, text="Cancelar", command=w.destroy).pack(side="right")
+        ttk.Button(bf, text="Salvar e conectar", command=salvar).pack(side="right", padx=6)
+        w.grab_set()
+
+    def iniciar_ponte():
+        try:
+            ponte.iniciar()
+        except ImportError:
+            _escrever_log("Biblioteca paho-mqtt nao encontrada (pip install paho-mqtt).")
+        except Exception as e:
+            _escrever_log("MQTT: nao consegui iniciar: %s" % e)
+
+    # ------------------------------------------------------------------ topo
+    ttk.Button(topo, text="Atualizar lista", command=montar).pack(side="left")
+    lbl_status = ttk.Label(topo, textvariable=var_status, foreground="#888")
+    lbl_status.pack(side="left", padx=12)
     ttk.Button(topo, text="Aplicar em todos", command=aplicar_todos).pack(side="right")
     ttk.Button(topo, text="Diagnostico", command=fazer_diagnostico).pack(side="right", padx=4)
-    ttk.Label(topo, text="Feche os apps oficiais da Redragon antes de usar.",
-              foreground="#a00").pack(side="left", padx=12)
+    ttk.Button(topo, text="MQTT / HA...", command=janela_mqtt).pack(side="right")
+    ttk.Label(root, text="Feche os apps oficiais da Redragon antes de usar.",
+              foreground="#a00", padding=(8, 0)).pack(before=corpo, anchor="w")
 
+    # ------------------------------------------------------------------ bandeja
+    icone = {"obj": None}
+    saindo = {"v": False}
+
+    def mostrar():
+        root.deiconify()
+        root.lift()
+        root.focus_force()
+
+    def sair():
+        if saindo["v"]:
+            return
+        saindo["v"] = True
+        ponte.parar()
+        if icone["obj"]:
+            try:
+                icone["obj"].stop()
+            except Exception:
+                pass
+        root.destroy()
+
+    def fechar_janela():
+        if icone["obj"] is not None:
+            root.withdraw()
+        else:
+            sair()
+
+    try:
+        import pystray
+        menu = pystray.Menu(
+            pystray.MenuItem("Abrir", lambda i, it: fila.put(("abrir",)), default=True),
+            pystray.MenuItem("Aplicar configuracao salva", lambda i, it: fila.put(("aplicar_salvos",))),
+            pystray.MenuItem("Sair", lambda i, it: fila.put(("sair",))),
+        )
+        icone["obj"] = pystray.Icon("RedragonDuo", _icone_bandeja(), APP_NAME, menu)
+        icone["obj"].run_detached()
+    except Exception as e:
+        icone["obj"] = None
+        _escrever_log("Icone de bandeja indisponivel (%s). Fechar a janela encerra o app." % e)
+
+    root.protocol("WM_DELETE_WINDOW", fechar_janela)
+
+    # ------------------------------------------------------------------ fila de eventos
+    def processar():
+        try:
+            while True:
+                ev = fila.get_nowait()
+                tipo = ev[0]
+                if tipo == "log":
+                    _escrever_log(ev[1])
+                elif tipo == "status":
+                    var_status.set("MQTT: conectado" if ev[1] else
+                                   ("MQTT: reconectando..." if ponte.cli else "MQTT: desligado"))
+                    lbl_status.configure(foreground="#080" if ev[1] else "#888")
+                elif tipo == "mudou" and ev[2] != "gui":
+                    for p in paineis:
+                        if p.t["chave"] == ev[1]:
+                            p.carregar(nucleo.config(p.t))
+                elif tipo == "abrir":
+                    mostrar()
+                elif tipo == "aplicar_salvos":
+                    aplicar_salvos()
+                elif tipo == "sair":
+                    sair()
+                    return
+        except queue.Empty:
+            pass
+        root.after(150, processar)
+
+    # ------------------------------------------------------------------ inicio
+    if iniciar_oculto and icone["obj"] is not None:
+        root.withdraw()
     montar()
+    c = mqtt_config(nucleo.salvos)
+    if c["aplicar_ao_iniciar"]:
+        aplicar_salvos()
+    if c["ativo"]:
+        iniciar_ponte()
+    root.after(150, processar)
     root.mainloop()
 
 
@@ -844,7 +1588,18 @@ def main(argv):
         return cli_list()
     if "--apply" in argv:
         return cli_apply()
-    gui()
+    if not instancia_unica():
+        try:
+            import tkinter as tk
+            from tkinter import messagebox
+            r = tk.Tk()
+            r.withdraw()
+            messagebox.showinfo(APP_NAME, "O %s ja esta aberto. Procure o icone perto do relogio." % APP_NAME)
+            r.destroy()
+        except Exception:
+            pass
+        return 0
+    gui(iniciar_oculto="--bandeja" in argv)
     return 0
 
 

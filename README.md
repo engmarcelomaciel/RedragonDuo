@@ -35,6 +35,21 @@ python redragon_duo.py --list   lista os teclados encontrados
 - O K585 não está na lista oficial do rgb_keyboard. Ele usa o mesmo chip e o mesmo VID:PID, então os comandos de iluminação devem funcionar, mas alguns efeitos podem não existir nele. Se um efeito não fizer nada, escolha outro.
 - O K585 da revisão `320F:5000` também é detectado, mas não foi testado.
 
+## Home Assistant (MQTT)
+
+1. Clique em **MQTT / HA...** e preencha servidor, porta, usuário e senha do seu broker (Mosquitto do HA ou outro). Marque **Ativar** e **Salvar e conectar**. Embaixo dos botões aparece "MQTT: conectado".
+2. No HA, cada teclado aparece sozinho (MQTT Discovery) como um **dispositivo** com:
+   - uma **luz** (`light`) com liga/desliga, cor RGB, brilho e lista de efeitos;
+   - um **interruptor "Multicolorido"** (arco-íris).
+3. A ordem das cores e o brilho máximo de cada teclado também valem para os comandos do HA. O slider de brilho do HA (0–255) vira os níveis 1 até o brilho máximo.
+4. Marque **Iniciar com o Windows** para o app abrir escondido na bandeja quando o PC ligar. Fechar a janela só esconde o app, e a ponte com o HA continua. Para sair de vez: botão direito no ícone → **Sair**.
+
+Detalhes técnicos:
+- Tópicos: `redragonduo/<id>/set`, `redragonduo/<id>/state`, `redragonduo/<id>/rainbow/set|state`, disponibilidade em `redragonduo/status` (LWT `offline`).
+- A senha fica criptografada com a DPAPI do Windows, ou seja, só o seu usuário consegue ler.
+- O `<id>` de cada teclado depende da porta USB. Se você trocar o teclado de porta, ele aparece como um dispositivo novo no HA.
+- O Mitra Sinowealth (experimental) não vai para o HA.
+
 ## Mitra K551-1 (Sinowealth 258A:002A) — experimental
 
 Essa revisão do Mitra usa outro chip e aparece num painel próprio. O painel abre **só lendo**: o botão **Ler** mostra os valores atuais (efeito, cor, velocidade, brilho, direção). Para confirmar o mapa, mude algo com as teclas Fn, clique em **Ler** e veja se o campo certo mudou. Só então marque **Liberar escrita**.
