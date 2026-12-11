@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -959,74 +959,21 @@ def instancia_unica():
     return ctypes.windll.kernel32.GetLastError() != 183  # ERROR_ALREADY_EXISTS
 
 
-def _comando_autostart():
-    if getattr(sys, "frozen", False):
-        return '"%s" --bandeja' % sys.executable
-    pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
-    return '"%s" "%s" --bandeja' % (pyw if os.path.exists(pyw) else sys.executable, os.path.abspath(__file__))
-
-
-def autostart(ativar=None):
-    """Sem argumento: diz se esta ativo. True/False: liga/desliga (HKCU\\...\\Run)."""
+def remover_autostart_antigo():
+    """A v2.0.0 gravava na chave Run do registro (isso disparava antivirus).
+    Se essa entrada existir, ela e removida. A partir da 2.0.1 o inicio com o Windows
+    e feito por um atalho na pasta Inicializar, criado pelo proprio usuario."""
     if os.name != "nt":
-        return False
-    import winreg
-    chave = r"Software\Microsoft\Windows\CurrentVersion\Run"
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, chave, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE) as k:
-        if ativar is None:
-            try:
-                winreg.QueryValueEx(k, APP_NAME.replace(" ", ""))
-                return True
-            except FileNotFoundError:
-                return False
-        if ativar:
-            winreg.SetValueEx(k, APP_NAME.replace(" ", ""), 0, winreg.REG_SZ, _comando_autostart())
-        else:
-            try:
-                winreg.DeleteValue(k, APP_NAME.replace(" ", ""))
-            except FileNotFoundError:
-                pass
-        return ativar
-
-
-# ---------------------------------------------------------------------------
-# Modo linha de comando
-# ---------------------------------------------------------------------------
-
-
-def cli_list():
-    teclados = listar_teclados()
-    if not teclados:
-        print("Nenhum teclado compativel encontrado.")
-        return 1
-    salvos = carregar_config()
-    for i, t in enumerate(teclados, 1):
-        nome = salvos.get(t["chave"], {}).get("nome") or "(sem nome)"
-        print("%d. %s  [%04X:%04X] usage_page=%04X  produto='%s'\n   %s"
-              % (i, nome, t["vid"], t["pid"], t["usage_page"], t["produto"], t["chave"]))
-    return 0
-
-
-def cli_apply():
-    salvos = carregar_config()
-    rc = 0
-    for t in listar_teclados():
-        cfg = salvos.get(t["chave"])
-        if not cfg:
-            continue
-        print("Aplicando em %s..." % (cfg.get("nome") or t["chave"]))
-        try:
-            if t["tipo"] == "sino":
-                if not cfg.get("escrita_liberada"):
-                    print("  (Sinowealth: escrita nao liberada, pulando)")
-                    continue
-                sino_aplicar(t, cfg)
-            else:
-                enviar(t["path"], pacotes_config(cfg))
-        except Exception as e:
-            print("  ERRO:", e)
-            rc = 1
-    return rc
+        return
+    try:
+        import winreg
+        caminho = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, caminho, 0, winreg.KEY_READ) as k:
+            winreg.QueryValueEx(k, "RedragonDuo")   # so le; se nao existir, sai pelo except
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, caminho, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.DeleteValue(k, "RedragonDuo")
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -1425,10 +1372,6 @@ def gui(iniciar_oculto=False):
             "topico_base": tk.StringVar(value=c["topico_base"]),
             "aplicar_ao_iniciar": tk.BooleanVar(value=c["aplicar_ao_iniciar"]),
         }
-        try:
-            var_auto = tk.BooleanVar(value=autostart())
-        except Exception:
-            var_auto = tk.BooleanVar(value=False)
         linhas = [
             ("Servidor (IP ou nome):", "host", {}), ("Porta:", "porta", {"width": 8}),
             ("Usuario:", "usuario", {}), ("Senha:", "senha", {"show": "*"}),
@@ -1448,8 +1391,22 @@ def gui(iniciar_oculto=False):
         ttk.Checkbutton(fr, text="Aplicar a configuracao salva ao abrir o app",
                         variable=v["aplicar_ao_iniciar"]).grid(row=n + 2, column=0, columnspan=2, sticky="w",
                                                                pady=(8, 0))
-        ttk.Checkbutton(fr, text="Iniciar com o Windows (na bandeja)", variable=var_auto).grid(
-            row=n + 3, column=0, columnspan=2, sticky="w")
+        def abrir_inicializar():
+            messagebox.showinfo(
+                APP_NAME,
+                "Para o app abrir sozinho na bandeja quando o Windows iniciar:\n\n"
+                "1. Na pasta que vai abrir, clique com o botao direito > Novo > Atalho.\n"
+                "2. Aponte para o RedragonDuo.exe e termine.\n"
+                "3. Botao direito no atalho > Propriedades > no campo Destino, depois das aspas, "
+                "acrescente:  --bandeja\n\nExemplo:\n\"C:\\Apps\\RedragonDuo\\RedragonDuo.exe\" --bandeja",
+                parent=w)
+            try:
+                os.startfile("shell:startup")
+            except Exception as e:
+                messagebox.showerror(APP_NAME, str(e), parent=w)
+
+        ttk.Button(fr, text="Iniciar com o Windows (abrir pasta Inicializar)...",
+                   command=abrir_inicializar).grid(row=n + 3, column=0, columnspan=2, sticky="w", pady=(4, 0))
         ttk.Label(fr, text="A senha fica guardada criptografada para o seu usuario do Windows.",
                   foreground="#666").grid(row=n + 4, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
@@ -1465,10 +1422,6 @@ def gui(iniciar_oculto=False):
             with nucleo.trava:
                 nucleo.salvos["_mqtt"] = novo
                 nucleo.salvar()
-            try:
-                autostart(bool(var_auto.get()))
-            except Exception as e:
-                _escrever_log("Nao consegui configurar o inicio com o Windows: %s" % e)
             w.destroy()
             ponte.parar()
             if novo["ativo"]:
@@ -1599,6 +1552,7 @@ def main(argv):
         except Exception:
             pass
         return 0
+    remover_autostart_antigo()
     gui(iniciar_oculto="--bandeja" in argv)
     return 0
 

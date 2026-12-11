@@ -9,7 +9,7 @@ O app **não** mexe em remapeamento de teclas nem em macros.
 
 1. Crie um repositório no GitHub e envie todos os arquivos desta pasta, incluindo `.github/workflows/build.yml`.
 2. Em **Actions**, o workflow *Build Windows EXE* roda sozinho a cada push (ou pelo botão *Run workflow*).
-3. Quando terminar, baixe o artefato **RedragonDuo-windows**. Dentro dele está o `RedragonDuo.exe`.
+3. Quando terminar, baixe o artefato **RedragonDuo-windows**. É uma pasta: extraia tudo num lugar fixo (ex.: `C:\Apps\RedragonDuo`) e rode o `RedragonDuo.exe` de lá.
 
 ## Como rodar sem gerar .exe
 
@@ -42,7 +42,7 @@ python redragon_duo.py --list   lista os teclados encontrados
    - uma **luz** (`light`) com liga/desliga, cor RGB, brilho e lista de efeitos;
    - um **interruptor "Multicolorido"** (arco-íris).
 3. A ordem das cores e o brilho máximo de cada teclado também valem para os comandos do HA. O slider de brilho do HA (0–255) vira os níveis 1 até o brilho máximo.
-4. Marque **Iniciar com o Windows** para o app abrir escondido na bandeja quando o PC ligar. Fechar a janela só esconde o app, e a ponte com o HA continua. Para sair de vez: botão direito no ícone → **Sair**.
+4. Para o app abrir escondido na bandeja quando o PC ligar, use o botão **Iniciar com o Windows (abrir pasta Inicializar)** e crie um atalho para o `RedragonDuo.exe` com `--bandeja` no fim do Destino. Fechar a janela só esconde o app, e a ponte com o HA continua. Para sair de vez: botão direito no ícone → **Sair**.
 
 Detalhes técnicos:
 - Tópicos: `redragonduo/<id>/set`, `redragonduo/<id>/state`, `redragonduo/<id>/rainbow/set|state`, disponibilidade em `redragonduo/status` (LWT `offline`).
