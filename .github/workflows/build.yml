@@ -23,9 +23,9 @@ jobs:
         run: python -c "import redragon_duo as R; s=R.pacotes_config(dict(R.CONFIG_PADRAO)); assert len(s)==14; import paho.mqtt.client, pystray; print('ok', len(s))"
 
       - name: Gerar RedragonDuo.exe
-        run: pyinstaller --onefile --windowed --name RedragonDuo --hidden-import hid --hidden-import pystray._win32 --hidden-import paho.mqtt.client redragon_duo.py
+        run: pyinstaller --onedir --windowed --noupx --name RedragonDuo --hidden-import hid --hidden-import pystray._win32 --hidden-import paho.mqtt.client redragon_duo.py
 
       - uses: actions/upload-artifact@v4
         with:
           name: RedragonDuo-windows
-          path: dist/RedragonDuo.exe
+          path: dist/RedragonDuo/
