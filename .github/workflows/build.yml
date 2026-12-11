@@ -20,10 +20,10 @@ jobs:
           pip install -r requirements.txt pyinstaller
 
       - name: Teste dos pacotes (sem teclado)
-        run: python -c "import redragon_duo as R; s=R.pacotes_config(dict(R.CONFIG_PADRAO)); assert len(s)==14; print('ok', len(s))"
+        run: python -c "import redragon_duo as R; s=R.pacotes_config(dict(R.CONFIG_PADRAO)); assert len(s)==14; import paho.mqtt.client, pystray; print('ok', len(s))"
 
       - name: Gerar RedragonDuo.exe
-        run: pyinstaller --onefile --windowed --name RedragonDuo --hidden-import hid redragon_duo.py
+        run: pyinstaller --onefile --windowed --name RedragonDuo --hidden-import hid --hidden-import pystray._win32 --hidden-import paho.mqtt.client redragon_duo.py
 
       - uses: actions/upload-artifact@v4
         with:
