@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -748,6 +748,12 @@ class Ponte:
     def t_grupo_cmd(self):
         return "%s/grupo/set" % self._base()
 
+    def t_grupo_arco_estado(self):
+        return "%s/grupo/rainbow/state" % self._base()
+
+    def t_grupo_arco_cmd(self):
+        return "%s/grupo/rainbow/set" % self._base()
+
     # -- cliente paho --
     def _cliente_paho(self, client_id):
         import paho.mqtt.client as mqtt
@@ -847,6 +853,13 @@ class Ponte:
             return
         c = self._c()
         pre = c["prefixo_discovery"].strip("/") or "homeassistant"
+        disp = {
+            "identifiers": ["redragonduo_grupo"],
+            "name": "Teclados",
+            "manufacturer": "Redragon",
+            "model": "Grupo (todos os teclados)",
+            "sw_version": "%s %s" % (APP_NAME, APP_VERSION),
+        }
         luz = {
             "name": None,
             "unique_id": "redragonduo_grupo_luz",
@@ -861,16 +874,22 @@ class Ponte:
             "effect": True,
             "effect_list": EFEITOS_HA,
             "icon": "mdi:keyboard-variant",
-            "device": {
-                "identifiers": ["redragonduo_grupo"],
-                "name": "Teclados",
-                "manufacturer": "Redragon",
-                "model": "Grupo (todos os teclados)",
-                "sw_version": "%s %s" % (APP_NAME, APP_VERSION),
-            },
+            "device": disp,
+        }
+        arco = {
+            "name": "Multicolorido",
+            "unique_id": "redragonduo_grupo_arcoiris",
+            "command_topic": self.t_grupo_arco_cmd(),
+            "state_topic": self.t_grupo_arco_estado(),
+            "availability": luz["availability"],
+            "icon": "mdi:looks",
+            "device": disp,
         }
         self.cli.publish("%s/light/redragonduo_grupo/config" % pre, json.dumps(luz), qos=1, retain=True)
+        self.cli.publish("%s/switch/redragonduo_grupo_arcoiris/config" % pre, json.dumps(arco),
+                         qos=1, retain=True)
         self.cli.subscribe(self.t_grupo_cmd(), qos=1)
+        self.cli.subscribe(self.t_grupo_arco_cmd(), qos=1)
         self.publicar_estado_grupo()
 
     def estado_grupo(self):
@@ -888,6 +907,8 @@ class Ponte:
         if not self.cli or not self.conectado:
             return
         self.cli.publish(self.t_grupo_estado(), json.dumps(self.estado_grupo()), qos=1, retain=True)
+        arco = any(self.n.config(t).get("arcoiris") for t in self._teclados_mqtt())
+        self.cli.publish(self.t_grupo_arco_estado(), "ON" if arco else "OFF", qos=1, retain=True)
 
     def anunciar(self, t):
         if not self.cli:
@@ -970,6 +991,18 @@ class Ponte:
                     self.n.aplicar(t, aplicar_comando_ha(self.n.config(t), cmd), origem="mqtt")
                 except Exception as e:
                     self.log("  ERRO em '%s': %s" % (self.n.config(t).get("nome") or t["chave"], e))
+            return
+        if topico == self.t_grupo_arco_cmd():
+            ligar = payload.strip().upper() == "ON"
+            self.log("HA -> Teclados (todos): multicolorido %s" % payload.strip())
+            for t in self._teclados_mqtt():
+                novo = dict(self.n.config(t))
+                novo["arcoiris"] = ligar
+                novo["ligado"] = True
+                try:
+                    self.n.aplicar(t, novo, origem="mqtt")
+                except Exception as e:
+                    self.log("  ERRO em '%s': %s" % (novo.get("nome") or t["chave"], e))
             return
         for t in self._teclados_mqtt():
             tid = id_teclado(t["chave"])
@@ -1100,6 +1133,35 @@ def gui(iniciar_oculto=False):
     var_status = tk.StringVar(value="MQTT: desligado")
     lbl_status = None  # criado mais abaixo
 
+    # ------------------------------------------------------------------ ordem dos paineis
+    def ordenar(teclados):
+        ordem = nucleo.salvos.get("_ordem", [])
+        pos = {ch: i for i, ch in enumerate(ordem)}
+        return sorted(teclados, key=lambda t: (pos.get(t["chave"], len(ordem)), t["tipo"], t["chave"]))
+
+    def reposicionar():
+        for p in paineis:
+            p.frame.pack_forget()
+        for p in paineis:
+            p.frame.pack(side="left", fill="both", expand=True, padx=4, pady=4)
+
+    def mover(painel, delta):
+        i = paineis.index(painel)
+        j = i + delta
+        if not 0 <= j < len(paineis):
+            return
+        paineis[i], paineis[j] = paineis[j], paineis[i]
+        reposicionar()
+        with nucleo.trava:
+            nucleo.salvos["_ordem"] = [p.t["chave"] for p in paineis]
+            nucleo.salvar()
+
+    def botoes_mover(barra, painel):
+        meio = ttk.Frame(barra)
+        meio.pack(side="left", expand=True)
+        ttk.Button(meio, text="\u25c0", width=3, command=lambda: mover(painel, -1)).pack(side="left")
+        ttk.Button(meio, text="\u25b6", width=3, command=lambda: mover(painel, +1)).pack(side="left")
+
     # ------------------------------------------------------------------ paineis
     class Painel:
         def __init__(self, master, teclado, indice):
@@ -1175,6 +1237,7 @@ def gui(iniciar_oculto=False):
             bf.grid(row=r, column=0, columnspan=3, sticky="we", pady=(8, 0))
             ttk.Button(bf, text="Identificar", command=self.identificar).pack(side="left")
             ttk.Button(bf, text="Aplicar", command=self.aplicar).pack(side="right")
+            botoes_mover(bf, self)
             f.columnconfigure(1, weight=1)
             self.carregar(cfg)
 
@@ -1302,6 +1365,7 @@ def gui(iniciar_oculto=False):
             ttk.Button(bf, text="Ler", command=self.ler).pack(side="left")
             ttk.Button(bf, text="Restaurar original", command=self.restaurar).pack(side="left", padx=4)
             ttk.Button(bf, text="Aplicar", command=self.aplicar).pack(side="right")
+            botoes_mover(bf, self)
             f.columnconfigure(1, weight=1)
             self.ler(quieto=True)
 
@@ -1391,6 +1455,7 @@ def gui(iniciar_oculto=False):
                           "clique em Atualizar lista.")
             return
         _escrever_log("%d teclado(s) encontrado(s)." % len(teclados))
+        teclados = ordenar(teclados)
         for i, t in enumerate(teclados, 1):
             paineis.append((PainelSino if t["tipo"] == "sino" else Painel)(corpo, t, i))
         if ponte.conectado:

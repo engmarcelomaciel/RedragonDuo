@@ -20,7 +20,8 @@ Com o Python 3 instalado no Windows, dê dois cliques em `executar.bat`.
 1. **Feche os apps oficiais da Redragon**, inclusive o ícone perto do relógio. Eles seguram o teclado.
 2. Abra o `RedragonDuo.exe`. Aparece um painel para cada teclado.
 3. Clique em **Identificar** num painel. O teclado correspondente fica branco por 2 segundos. Dê um nome para ele (por exemplo "Mitra" ou "K585").
-4. Ajuste e clique em **Aplicar** (ou **Aplicar em todos**). A configuração fica gravada no próprio teclado e também em `%APPDATA%\RedragonDuo\config.json`.
+4. Use as setas **◀ ▶** de cada painel para deixar os painéis na mesma ordem da sua mesa (a ordem fica salva).
+5. Ajuste e clique em **Aplicar** (ou **Aplicar em todos**). A configuração fica gravada no próprio teclado e também em `%APPDATA%\RedragonDuo\config.json`.
 
 ### Linha de comando
 
@@ -42,7 +43,7 @@ python redragon_duo.py --list   lista os teclados encontrados
    - uma **luz** (`light`) com liga/desliga, cor RGB, brilho e lista de efeitos;
    - um **interruptor "Multicolorido"** (arco-íris).
 
-   Além disso aparece o dispositivo **Teclados**, com uma luz que controla **todos ao mesmo tempo** (liga/desliga, cor, brilho e efeito). Cada teclado continua usando a própria ordem de cores e o próprio brilho máximo. O estado do grupo fica "ligado" se algum teclado estiver ligado.
+   Além disso aparece o dispositivo **Teclados**, com uma luz que controla **todos ao mesmo tempo** (liga/desliga, cor, brilho e efeito) e um interruptor **Multicolorido** que vale para todos. Cada teclado continua usando a própria ordem de cores e o próprio brilho máximo. O estado do grupo fica "ligado" se algum teclado estiver ligado.
 3. A ordem das cores e o brilho máximo de cada teclado também valem para os comandos do HA. O slider de brilho do HA (0–255) vira os níveis 1 até o brilho máximo.
 4. Para o app abrir escondido na bandeja quando o PC ligar, use o botão **Iniciar com o Windows (abrir pasta Inicializar)** e crie um atalho para o `RedragonDuo.exe` com `--bandeja` no fim do Destino. Fechar a janela só esconde o app, e a ponte com o HA continua. Para sair de vez: botão direito no ícone → **Sair**.
 
