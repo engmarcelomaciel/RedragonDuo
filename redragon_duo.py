@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -568,6 +568,61 @@ class Nucleo:
         with self.trava:
             enviar(teclado["path"], pacotes, self.log)
 
+    def sincronizar(self):
+        """Reinicia o efeito de todos os teclados SONiX/Evision no MESMO instante.
+        1) apaga todos (modo Desligado), um por vez;
+        2) todos esperam numa barreira e mandam o efeito ao mesmo tempo, em paralelo.
+        Cor, brilho e velocidade ja ficam gravados no teclado; so o efeito e reenviado."""
+        with self.trava:
+            alvos = [t for t in self.teclados if t["tipo"] == "sonix"]
+            alvos = [t for t in alvos if self.config(t).get("ligado", True)]
+            if len(alvos) < 1:
+                self.log("Sincronizar: nenhum teclado ligado.")
+                return False
+            velocs = {self.config(t).get("velocidade") for t in alvos}
+            if len(velocs) > 1:
+                self.log("Sincronizar: as velocidades estao diferentes - os efeitos vao se separar de novo.")
+            for t in alvos:
+                p = int(self.config(t).get("profile", 1))
+                enviar(t["path"], pacotes_modo(p, "Desligado"), lambda *_: None)
+            barreira = threading.Barrier(len(alvos))
+            erros = []
+
+            # tudo que precisa da trava e montado ANTES das threads (elas nao podem pega-la)
+            preparados = []
+            for t in alvos:
+                cfg = self.config(t)
+                nome = cfg.get("nome") or t["chave"]
+                pk = pacotes_modo(int(cfg.get("profile", 1)), cfg.get("modo", "Cor fixa"))
+                preparados.append((t["path"], nome, pk))
+            hid = _hid()
+
+            def disparar(path, nome, pk):
+                dev = hid.device()
+                dev.open_path(path)
+                try:
+                    barreira.wait(timeout=5)
+                    for pkt in pk:
+                        dev.write(bytes(pkt))
+                        try:
+                            dev.read(64, 200)
+                        except Exception:
+                            pass
+                except Exception as e:
+                    erros.append("%s: %s" % (nome, e))
+                finally:
+                    dev.close()
+
+            fios = [threading.Thread(target=disparar, args=prep, daemon=True) for prep in preparados]
+            for f in fios:
+                f.start()
+            for f in fios:
+                f.join(10)
+        for e in erros:
+            self.log("  ERRO ao sincronizar %s" % e)
+        self.log("Efeitos sincronizados (%d teclados)." % len(alvos) if not erros else "Sincronizacao com erros.")
+        return not erros
+
     def _avisar(self, chave, origem):
         for f in list(self.ouvintes):
             try:
@@ -754,6 +809,9 @@ class Ponte:
     def t_grupo_arco_cmd(self):
         return "%s/grupo/rainbow/set" % self._base()
 
+    def t_grupo_sync_cmd(self):
+        return "%s/grupo/sync/press" % self._base()
+
     # -- cliente paho --
     def _cliente_paho(self, client_id):
         import paho.mqtt.client as mqtt
@@ -888,8 +946,20 @@ class Ponte:
         self.cli.publish("%s/light/redragonduo_grupo/config" % pre, json.dumps(luz), qos=1, retain=True)
         self.cli.publish("%s/switch/redragonduo_grupo_arcoiris/config" % pre, json.dumps(arco),
                          qos=1, retain=True)
+        botao = {
+            "name": "Sincronizar efeitos",
+            "unique_id": "redragonduo_grupo_sincronizar",
+            "command_topic": self.t_grupo_sync_cmd(),
+            "payload_press": "PRESS",
+            "availability": luz["availability"],
+            "icon": "mdi:sync",
+            "device": disp,
+        }
+        self.cli.publish("%s/button/redragonduo_grupo_sincronizar/config" % pre, json.dumps(botao),
+                         qos=1, retain=True)
         self.cli.subscribe(self.t_grupo_cmd(), qos=1)
         self.cli.subscribe(self.t_grupo_arco_cmd(), qos=1)
+        self.cli.subscribe(self.t_grupo_sync_cmd(), qos=1)
         self.publicar_estado_grupo()
 
     def estado_grupo(self):
@@ -991,6 +1061,10 @@ class Ponte:
                     self.n.aplicar(t, aplicar_comando_ha(self.n.config(t), cmd), origem="mqtt")
                 except Exception as e:
                     self.log("  ERRO em '%s': %s" % (self.n.config(t).get("nome") or t["chave"], e))
+            return
+        if topico == self.t_grupo_sync_cmd():
+            self.log("HA -> Teclados: sincronizar efeitos")
+            self.n.sincronizar()
             return
         if topico == self.t_grupo_arco_cmd():
             ligar = payload.strip().upper() == "ON"
@@ -1465,6 +1539,32 @@ def gui(iniciar_oculto=False):
         ok = all(p.aplicar() for p in paineis)
         _escrever_log("Concluido." if ok else "Concluido com erros.")
 
+    def sincronizar():
+        try:
+            nucleo.sincronizar()
+        except Exception as e:
+            _escrever_log("  ERRO ao sincronizar: %s" % e)
+
+    var_auto_sync = tk.IntVar(value=int(nucleo.salvos.get("_sync_min", 0)))
+    sync_timer = {"id": None}
+
+    def agendar_sync():
+        if sync_timer["id"]:
+            root.after_cancel(sync_timer["id"])
+            sync_timer["id"] = None
+        try:
+            minutos = int(var_auto_sync.get())
+        except (ValueError, tk.TclError):
+            minutos = 0
+        with nucleo.trava:
+            nucleo.salvos["_sync_min"] = minutos
+            nucleo.salvar()
+        if minutos > 0:
+            def rodar():
+                sincronizar()
+                sync_timer["id"] = root.after(minutos * 60000, rodar)
+            sync_timer["id"] = root.after(minutos * 60000, rodar)
+
     def aplicar_salvos():
         for t in nucleo.teclados:
             if t["chave"] in nucleo.salvos and t["tipo"] == "sonix":
@@ -1577,10 +1677,17 @@ def gui(iniciar_oculto=False):
     lbl_status = ttk.Label(topo, textvariable=var_status, foreground="#888")
     lbl_status.pack(side="left", padx=12)
     ttk.Button(topo, text="Aplicar em todos", command=aplicar_todos).pack(side="right")
+    ttk.Button(topo, text="Sincronizar", command=sincronizar).pack(side="right", padx=(0, 4))
     ttk.Button(topo, text="Diagnostico", command=fazer_diagnostico).pack(side="right", padx=4)
     ttk.Button(topo, text="MQTT / HA...", command=janela_mqtt).pack(side="right")
-    ttk.Label(root, text="Feche os apps oficiais da Redragon antes de usar.",
-              foreground="#a00", padding=(8, 0)).pack(before=corpo, anchor="w")
+    aviso = ttk.Frame(root, padding=(8, 0))
+    aviso.pack(before=corpo, fill="x")
+    ttk.Label(aviso, text="Feche os apps oficiais da Redragon antes de usar.",
+              foreground="#a00").pack(side="left")
+    ttk.Label(aviso, text="min (0 = nao)").pack(side="right")
+    ttk.Spinbox(aviso, from_=0, to=240, increment=5, width=4, textvariable=var_auto_sync,
+                command=agendar_sync).pack(side="right", padx=2)
+    ttk.Label(aviso, text="Ressincronizar a cada").pack(side="right")
 
     # ------------------------------------------------------------------ bandeja
     icone = {"obj": None}
@@ -1660,6 +1767,7 @@ def gui(iniciar_oculto=False):
         aplicar_salvos()
     if c["ativo"]:
         iniciar_ponte()
+    agendar_sync()
     root.after(150, processar)
     root.mainloop()
 
