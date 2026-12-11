@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.1.0"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -742,6 +742,12 @@ class Ponte:
     def t_arco_cmd(self, tid):
         return "%s/%s/rainbow/set" % (self._base(), tid)
 
+    def t_grupo_estado(self):
+        return "%s/grupo/state" % self._base()
+
+    def t_grupo_cmd(self):
+        return "%s/grupo/set" % self._base()
+
     # -- cliente paho --
     def _cliente_paho(self, client_id):
         import paho.mqtt.client as mqtt
@@ -833,6 +839,55 @@ class Ponte:
     def anunciar_todos(self):
         for t in self._teclados_mqtt():
             self.anunciar(t)
+        self.anunciar_grupo()
+
+    def anunciar_grupo(self):
+        """Entidade 'Teclados': controla todos os teclados de uma vez."""
+        if not self.cli:
+            return
+        c = self._c()
+        pre = c["prefixo_discovery"].strip("/") or "homeassistant"
+        luz = {
+            "name": None,
+            "unique_id": "redragonduo_grupo_luz",
+            "schema": "json",
+            "command_topic": self.t_grupo_cmd(),
+            "state_topic": self.t_grupo_estado(),
+            "availability": [{"topic": self.t_status(), "payload_available": "online",
+                              "payload_not_available": "offline"}],
+            "supported_color_modes": ["rgb"],
+            "brightness": True,
+            "brightness_scale": 255,
+            "effect": True,
+            "effect_list": EFEITOS_HA,
+            "icon": "mdi:keyboard-variant",
+            "device": {
+                "identifiers": ["redragonduo_grupo"],
+                "name": "Teclados",
+                "manufacturer": "Redragon",
+                "model": "Grupo (todos os teclados)",
+                "sw_version": "%s %s" % (APP_NAME, APP_VERSION),
+            },
+        }
+        self.cli.publish("%s/light/redragonduo_grupo/config" % pre, json.dumps(luz), qos=1, retain=True)
+        self.cli.subscribe(self.t_grupo_cmd(), qos=1)
+        self.publicar_estado_grupo()
+
+    def estado_grupo(self):
+        """Ligado se algum teclado estiver ligado; cor/efeito do primeiro ligado; brilho = o maior."""
+        estados = [estado_ha(self.n.config(t)) for t in self._teclados_mqtt()]
+        if not estados:
+            return {"state": "OFF"}
+        ligados = [e for e in estados if e["state"] == "ON"]
+        ref = dict(ligados[0] if ligados else estados[0])
+        ref["state"] = "ON" if ligados else "OFF"
+        ref["brightness"] = max(e["brightness"] for e in (ligados or estados))
+        return ref
+
+    def publicar_estado_grupo(self):
+        if not self.cli or not self.conectado:
+            return
+        self.cli.publish(self.t_grupo_estado(), json.dumps(self.estado_grupo()), qos=1, retain=True)
 
     def anunciar(self, t):
         if not self.cli:
@@ -897,6 +952,7 @@ class Ponte:
         t = self.n.teclado(chave)
         if t:
             self.publicar_estado(t)
+        self.publicar_estado_grupo()
 
     # -- comandos do HA --
     def _on_message(self, client, userdata, msg):
@@ -906,6 +962,15 @@ class Ponte:
             self.log("MQTT: erro ao tratar %s: %s" % (msg.topic, e))
 
     def _tratar(self, topico, payload):
+        if topico == self.t_grupo_cmd():
+            cmd = json.loads(payload)
+            self.log("HA -> Teclados (todos): %s" % payload)
+            for t in self._teclados_mqtt():
+                try:
+                    self.n.aplicar(t, aplicar_comando_ha(self.n.config(t), cmd), origem="mqtt")
+                except Exception as e:
+                    self.log("  ERRO em '%s': %s" % (self.n.config(t).get("nome") or t["chave"], e))
+            return
         for t in self._teclados_mqtt():
             tid = id_teclado(t["chave"])
             if topico == self.t_cmd(tid):
@@ -938,6 +1003,7 @@ class Ponte:
             if novos and self.conectado:
                 for t in novos:
                     self.anunciar(t)
+                self.publicar_estado_grupo()
         except Exception as e:
             self.log("MQTT: varredura falhou: %s" % e)
         self._agendar_varredura()
