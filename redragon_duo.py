@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.4.1"
+APP_VERSION = "2.4.2"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
