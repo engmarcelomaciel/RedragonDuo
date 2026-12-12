@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.9.0"
+APP_VERSION = "2.9.1"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -2202,10 +2202,38 @@ def gui(iniciar_oculto=False):
             def trabalho():
                 try:
                     pasta, origem = baixar_atualizacao(info, progresso)
-                    fila.put(("instalar", pasta, origem))
+                    fila.put(("instalar", pasta, origem, info["versao"]))
                 except Exception as e:
                     fila.put(("falha_atualizacao", e))
             threading.Thread(target=trabalho, daemon=True).start()
+
+    def verificar_resultado_atualizacao():
+        """Depois de reiniciar: confere se a versao pedida foi mesmo instalada."""
+        with nucleo.trava:
+            pend = nucleo.salvos.pop("_atualizacao_pendente", None)
+            if pend:
+                nucleo.salvar()
+        falhou = "--falha-atualizacao" in sys.argv or (pend and versao_tupla(APP_VERSION) < versao_tupla(pend))
+        if pend and not falhou:
+            _escrever_log("Atualizado para a versão %s." % APP_VERSION)
+            return
+        if not falhou:
+            return
+        try:
+            with open(log_atualizacao_path(), "r", encoding="mbcs" if os.name == "nt" else "utf-8",
+                      errors="replace") as f:
+                trecho = "".join(f.readlines()[-12:])
+        except OSError:
+            trecho = "(registro da instalação não encontrado)"
+        _escrever_log("A atualização para %s NÃO foi instalada. Veja %s" % (pend or "?", log_atualizacao_path()))
+        if root.state() != "withdrawn":
+            if messagebox.askyesno(APP_NAME, "A atualização para a versão %s não foi instalada (você continua na %s)."
+                                             "\n\nÚltimas linhas do registro:\n%s\nAbrir o registro completo?"
+                                   % (pend or "nova", APP_VERSION, trecho[-900:]), parent=root):
+                try:
+                    os.startfile(log_atualizacao_path())
+                except Exception:
+                    pass
 
     def sincronizar():
         try:
@@ -2632,7 +2660,10 @@ def gui(iniciar_oculto=False):
                 elif tipo == "instalar":
                     try:
                         _escrever_log("Download conferido (SHA-256 ok). Instalando e reiniciando...")
-                        instalar_atualizacao(ev[1], ev[2])
+                        with nucleo.trava:
+                            nucleo.salvos["_atualizacao_pendente"] = ev[3]
+                            nucleo.salvar()
+                        instalar_atualizacao(ev[1], ev[2], ev[3])
                         sair()
                         return
                     except Exception as e:
@@ -2671,6 +2702,7 @@ def gui(iniciar_oculto=False):
     agendar_sync()
     atualizar_status()
     ler_inicio()
+    verificar_resultado_atualizacao()
     _escrever_log("Dica: feche os apps oficiais da Redragon (inclusive o ícone perto do relógio) antes de usar.")
     espelho.iniciar()
     monitor.iniciar()
@@ -2749,25 +2781,61 @@ def baixar_atualizacao(info, progresso=None, pasta=None):
     return pasta, origem
 
 
-def script_instalacao(pid, pasta, origem, destino):
-    """Script .bat que espera o app fechar, copia os arquivos novos e abre o app."""
+def log_atualizacao_path():
+    return os.path.join(os.path.dirname(_config_path()), "atualizacao.log")
+
+
+def script_instalacao(pid, pasta, origem, destino, log, versao=""):
+    """Script .bat que espera o app fechar, copia os arquivos novos e abre o app.
+    - Usa os programas do Windows pelo caminho completo (System32): se houver outro
+      'find'/'tasklist' no PATH (Git, MSYS...), nao confunde.
+    - Espera o processo sair de verdade (ate 60 s) e da mais 2 s para o antivirus soltar
+      os arquivos.
+    - Repete a copia ate 15 vezes se algum arquivo estiver preso.
+    - Registra tudo em atualizacao.log; se falhar, abre o app com --falha-atualizacao."""
+    s32 = r"%SystemRoot%\System32"
+    exe = os.path.join(destino, "RedragonDuo.exe")
     return "\r\n".join([
         "@echo off",
+        "setlocal",
         "rem Gerado pelo %s para instalar a atualizacao" % APP_NAME,
+        'set "LOG=%s"' % log,
+        'echo [%%date%% %%time%%] Instalando a versao %s (PID antigo %d) > "%%LOG%%"' % (versao, pid),
+        "set /a n=0",
         ":espera",
-        'tasklist /FI "PID eq %d" 2>nul | find "%d" >nul' % (pid, pid),
-        "if not errorlevel 1 (",
-        "  ping -n 2 127.0.0.1 >nul",
-        "  goto espera",
-        ")",
-        'robocopy "%s" "%s" /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NP >nul' % (origem, destino),
-        'start "" "%s"' % os.path.join(destino, "RedragonDuo.exe"),
+        '"%s\\tasklist.exe" /FI "PID eq %d" /NH 2>nul | "%s\\findstr.exe" /C:" %d " >nul' % (s32, pid, s32, pid),
+        "if errorlevel 1 goto saiu",
+        "set /a n+=1",
+        "if %n% GEQ 60 goto saiu",
+        '"%s\\ping.exe" -n 2 127.0.0.1 >nul' % s32,
+        "goto espera",
+        ":saiu",
+        'echo [%date% %time%] App fechado (esperou %n% s) >> "%LOG%"',
+        '"%s\\ping.exe" -n 3 127.0.0.1 >nul' % s32,
+        "set /a t=0",
+        ":copiar",
+        '"%s\\robocopy.exe" "%s" "%s" /E /R:2 /W:1 /NP /NJH /NDL >> "%%LOG%%" 2>&1' % (s32, origem, destino),
+        "set RC=%errorlevel%",
+        'echo [%date% %time%] robocopy terminou com codigo %RC% >> "%LOG%"',
+        "if %RC% LSS 8 goto ok",
+        "set /a t+=1",
+        "if %t% GEQ 15 goto falhou",
+        '"%s\\ping.exe" -n 3 127.0.0.1 >nul' % s32,
+        "goto copiar",
+        ":ok",
+        'echo [%date% %time%] Atualizacao instalada >> "%LOG%"',
+        'start "" "%s"' % exe,
+        "goto limpar",
+        ":falhou",
+        'echo [%date% %time%] FALHOU: arquivos nao puderam ser substituidos >> "%LOG%"',
+        'start "" "%s" --falha-atualizacao' % exe,
+        ":limpar",
         'rmdir /s /q "%s" 2>nul' % pasta,
         "",
     ])
 
 
-def instalar_atualizacao(pasta, origem):
+def instalar_atualizacao(pasta, origem, versao=""):
     """Dispara o script de instalacao (o app deve fechar logo em seguida)."""
     import subprocess
     if not getattr(sys, "frozen", False):
@@ -2775,8 +2843,9 @@ def instalar_atualizacao(pasta, origem):
     destino = os.path.dirname(os.path.abspath(sys.executable))
     bat = os.path.join(pasta, "instalar.bat")
     with open(bat, "w", encoding="mbcs" if os.name == "nt" else "utf-8") as f:
-        f.write(script_instalacao(os.getpid(), pasta, origem, destino))
-    subprocess.Popen(["cmd.exe", "/c", bat], cwd=pasta, close_fds=True,
+        f.write(script_instalacao(os.getpid(), pasta, origem, destino, log_atualizacao_path(), versao))
+    cmd = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe")
+    subprocess.Popen([cmd, "/c", bat], cwd=pasta, close_fds=True,
                      creationflags=0x08000000 | 0x00000200)  # sem janela, grupo proprio
 
 
@@ -2925,6 +2994,9 @@ def main(argv):
         return 0
     remover_autostart_antigo()
     gui(iniciar_oculto="--bandeja" in argv)
+    if getattr(sys, "frozen", False):
+        # garante que o processo termina por completo (o instalador de atualizacao espera por isso)
+        os._exit(0)
     return 0
 
 
