@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.9.2"
+APP_VERSION = "2.9.3"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -662,19 +662,41 @@ class Nucleo:
         try:
             for t in [x for x in self.teclados if x["tipo"] == "sonix"]:
                 try:
+                    # so troca o perfil ATIVO no teclado. A config salva continua descrevendo
+                    # o perfil que ela descrevia; ao abrir, o app le o estado real dos teclados.
                     enviar(t["path"], pacotes_perfil_ativo(perfil), lambda *_: None)
-                    self.salvos.setdefault(t["chave"], {})["profile"] = perfil
                     feitos += 1
                 except Exception:
                     pass
-            try:
-                salvar_config(self.salvos)
-            except Exception:
-                pass
         finally:
             if pegou:
                 self.trava.release()
         return feitos
+
+    def ler_estado_teclados(self, origem="inicio"):
+        """Le de cada teclado o perfil ativo e o que esta gravado nele, e atualiza a config.
+        Nao grava NADA nos teclados (eles guardam a propria configuracao)."""
+        lidos = []
+        with self.trava:
+            for t in [x for x in self.teclados if x["tipo"] == "sonix"]:
+                try:
+                    p = ler_perfil_ativo(t["path"])
+                    if p not in PROFILE_BASE:
+                        continue
+                    r = ler_config_perfil(t["path"], p)
+                    novo = dict(self.config(t))
+                    novo["profile"] = p
+                    if r:
+                        novo = decodificar_config(r, novo)
+                    self.salvos[t["chave"]] = novo
+                    lidos.append(t["chave"])
+                except Exception as e:
+                    self.log("  nao consegui ler o estado de um teclado: %s" % e)
+            if lidos:
+                salvar_config(self.salvos)
+        for ch in lidos:
+            self._avisar(ch, origem)
+        return len(lidos)
 
     def mudar_perfil(self, perfil, origem="perfil", ja_esta=()):
         """Coloca todos os teclados SONiX/Evision no perfil indicado (1-3) e le a
@@ -2405,9 +2427,6 @@ def gui(iniciar_oculto=False):
             row=n, column=0, columnspan=2, sticky="w", pady=(8, 0))
         ttk.Checkbutton(fr, text="Aceitar certificado nao verificado (autoassinado)",
                         variable=v["tls_inseguro"]).grid(row=n + 1, column=0, columnspan=2, sticky="w")
-        ttk.Checkbutton(fr, text="Aplicar a configuracao salva ao abrir o app",
-                        variable=v["aplicar_ao_iniciar"]).grid(row=n + 2, column=0, columnspan=2, sticky="w",
-                                                               pady=(8, 0))
         ttk.Label(fr, text="Para iniciar com o Windows: menu Configurações > Iniciar com o Windows.",
                   style="Dica.TLabel").grid(row=n + 3, column=0, columnspan=2, sticky="w", pady=(4, 0))
         ttk.Label(fr, text="A senha fica guardada criptografada para o seu usuario do Windows.",
@@ -2695,8 +2714,10 @@ def gui(iniciar_oculto=False):
         root.withdraw()
     montar()
     c = mqtt_config(nucleo.salvos)
-    if c["aplicar_ao_iniciar"]:
-        aplicar_salvos()
+    # Ao abrir, so LE o estado dos teclados (eles guardam a propria configuracao).
+    # Gravar a config salva aqui podia escrever as cores de um perfil dentro de outro.
+    lidos = nucleo.ler_estado_teclados()
+    _escrever_log("Estado lido de %d teclado(s)." % lidos)
     if c["ativo"]:
         iniciar_ponte()
     agendar_sync()
