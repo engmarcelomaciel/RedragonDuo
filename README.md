@@ -17,6 +17,8 @@ Ao abrir, o app consulta o `version.json` publicado pelo build na branch `build`
 
 Ao aceitar, o app baixa o zip, confere o **SHA-256** publicado pelo build, fecha, troca os arquivos e abre de novo. Como o próprio app faz o download, o Windows não marca o arquivo como "baixado da internet", e o aviso do SmartScreen não aparece. A configuração em `%APPDATA%\RedragonDuo` não é alterada.
 
+A versão nova é baixada numa pasta temporária **ao lado** da pasta do app (por exemplo `C:\Apps\RedragonDuo-windows\RedragonDuo_atualizacao_...`), que é apagada no fim. Assim, se você excluiu a pasta do app no antivírus, o download também fica coberto.
+
 Para funcionar, a pasta do app precisa permitir escrita pelo seu usuário. Uma pasta como `C:\Apps\RedragonDuo` serve; `C:\Arquivos de Programas` não.
 
 ## Como rodar sem gerar .exe

@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.9.1"
+APP_VERSION = "2.9.2"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -2746,13 +2746,28 @@ def verificar_atualizacao(timeout=8):
     return info if versao_tupla(info["versao"]) > versao_tupla(APP_VERSION) else None
 
 
+def pasta_base_atualizacao():
+    """Onde baixar a versao nova: ao lado da pasta do app (ex.: C:\\Apps\\RedragonDuo-windows),
+    e nao no %TEMP%. Assim fica dentro da mesma exclusao do antivirus que cobre o app."""
+    import tempfile
+    if getattr(sys, "frozen", False):
+        base = os.path.dirname(os.path.dirname(os.path.abspath(sys.executable)))
+        try:
+            teste = tempfile.mkdtemp(prefix="RedragonDuo_teste_", dir=base)
+            os.rmdir(teste)
+            return base
+        except OSError:
+            pass
+    return None   # sem permissao de escrita ao lado do app: usa o %TEMP%
+
+
 def baixar_atualizacao(info, progresso=None, pasta=None):
-    """Baixa o zip, confere o SHA-256 e extrai numa pasta temporaria.
-    Devolve (pasta_temporaria, pasta_com_os_arquivos_novos)."""
+    """Baixa o zip, confere o SHA-256 e extrai numa pasta de trabalho.
+    Devolve (pasta_de_trabalho, pasta_com_os_arquivos_novos)."""
     import hashlib
     import tempfile
     import zipfile
-    pasta = pasta or tempfile.mkdtemp(prefix="RedragonDuo_atualizacao_")
+    pasta = pasta or tempfile.mkdtemp(prefix="RedragonDuo_atualizacao_", dir=pasta_base_atualizacao())
     arq = os.path.join(pasta, "pacote.zip")
     h = hashlib.sha256()
     total = 0
