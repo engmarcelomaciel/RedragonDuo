@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.5.0"
+APP_VERSION = "2.6.0"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -743,6 +743,129 @@ class Nucleo:
                 self.log("  aviso: %s" % e)
 
 
+BLOQUEIO_PADRAO = {"ativo": False, "perfil_desbloqueado": 1, "perfil_bloqueado": 2}
+
+
+import ctypes as _ct
+
+
+class WTSINFOEX_LEVEL1_W(_ct.Structure):
+    """Estrutura do Windows (wtsapi32.h). Os campos de 64 bits alinham tudo em 8 bytes."""
+    _fields_ = [
+        ("SessionId", _ct.c_uint32),
+        ("SessionState", _ct.c_int32),
+        ("SessionFlags", _ct.c_int32),
+        ("WinStationName", _ct.c_wchar * 33),
+        ("UserName", _ct.c_wchar * 21),
+        ("DomainName", _ct.c_wchar * 18),
+        ("LogonTime", _ct.c_int64),
+        ("ConnectTime", _ct.c_int64),
+        ("DisconnectTime", _ct.c_int64),
+        ("LastInputTime", _ct.c_int64),
+        ("CurrentTime", _ct.c_int64),
+        ("IncomingBytes", _ct.c_uint32),
+        ("OutgoingBytes", _ct.c_uint32),
+        ("IncomingFrames", _ct.c_uint32),
+        ("OutgoingFrames", _ct.c_uint32),
+        ("IncomingCompressedBytes", _ct.c_uint32),
+        ("OutgoingCompressedBytes", _ct.c_uint32),
+    ]
+
+
+class WTSINFOEX_LEVEL_W(_ct.Union):
+    _fields_ = [("Level1", WTSINFOEX_LEVEL1_W)]
+
+
+class WTSINFOEXW(_ct.Structure):
+    _fields_ = [("Level", _ct.c_uint32), ("Data", WTSINFOEX_LEVEL_W)]
+
+
+def pc_bloqueado():
+    """True se a sessao do Windows estiver bloqueada, False se desbloqueada, None se nao souber.
+    Usa WTSQuerySessionInformation (WTSSessionInfoEx), que so LE o estado da sessao."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    try:
+        wts = ctypes.windll.wtsapi32
+        buf = ctypes.c_void_p()
+        tam = wintypes.DWORD()
+        if wts.WTSQuerySessionInformationW(None, wintypes.DWORD(0xFFFFFFFF), 25,
+                                           ctypes.byref(buf), ctypes.byref(tam)):
+            try:
+                if buf.value and tam.value >= ctypes.sizeof(WTSINFOEXW):
+                    info = ctypes.cast(buf, ctypes.POINTER(WTSINFOEXW)).contents
+                    if info.Level == 1:
+                        flags = info.Data.Level1.SessionFlags
+                        if flags == 0:      # WTS_SESSIONSTATE_LOCK
+                            return True
+                        if flags == 1:      # WTS_SESSIONSTATE_UNLOCK
+                            return False
+            finally:
+                wts.WTSFreeMemory(buf)
+    except Exception:
+        pass
+    return None
+
+
+class MonitorBloqueio:
+    """Confere a cada segundo se o Windows esta bloqueado e troca o perfil dos teclados."""
+
+    def __init__(self, nucleo, log=print, detector=None):
+        self.n = nucleo
+        self.log = log
+        self.detector = detector or pc_bloqueado
+        self.ultimo = None          # ultimo estado em que o perfil foi aplicado
+        self.estado = None          # ultimo estado lido (para o sensor do HA)
+        self.ao_mudar = None        # funcao(bloqueado) - usada pela ponte MQTT
+        self._parar = threading.Event()
+        self._fio = threading.Thread(target=self._laco, daemon=True)
+
+    def config(self):
+        c = dict(BLOQUEIO_PADRAO)
+        c.update(self.n.salvos.get("_bloqueio", {}))
+        return c
+
+    def iniciar(self):
+        self._fio.start()
+
+    def parar(self):
+        self._parar.set()
+
+    def reiniciar(self):
+        self.ultimo = None
+
+    def _laco(self):
+        while not self._parar.wait(1.0):
+            try:
+                self.verificar()
+            except Exception as e:
+                self.log("Bloqueio do Windows: erro (%s)" % e)
+
+    def verificar(self):
+        b = self.detector()
+        if b is None:
+            return
+        if b != self.estado:
+            self.estado = b
+            if self.ao_mudar:
+                try:
+                    self.ao_mudar(b)
+                except Exception:
+                    pass
+        c = self.config()
+        if not c["ativo"]:
+            self.ultimo = None
+            return
+        if b == self.ultimo:
+            return
+        self.ultimo = b
+        perfil = int(c["perfil_bloqueado"] if b else c["perfil_desbloqueado"])
+        self.log("Windows %s -> perfil %d" % ("bloqueado" if b else "desbloqueado", perfil))
+        self.n.mudar_perfil(perfil, origem="bloqueio")
+
+
 class Espelho:
     """Pergunta ao teclado 'mestre', uma vez por segundo, qual perfil esta ativo.
     Quando muda (ex.: botao de perfil do K585), leva os outros para o mesmo perfil."""
@@ -991,6 +1114,15 @@ class Ponte:
     def t_grupo_perfil(self, sufixo):
         return "%s/grupo/profile/%s" % (self._base(), sufixo)
 
+    def t_pc_em_uso(self):
+        return "%s/grupo/pc_em_uso/state" % self._base()
+
+    def publicar_pc(self, bloqueado):
+        """Sensor 'PC em uso': ON = Windows desbloqueado."""
+        self.pc_bloqueado = bloqueado
+        if self.cli and self.conectado and bloqueado is not None:
+            self.cli.publish(self.t_pc_em_uso(), "OFF" if bloqueado else "ON", qos=1, retain=True)
+
     def _entidade_velocidade(self, tid, unico, disp, disponib):
         return {
             "name": "Velocidade",
@@ -1171,6 +1303,19 @@ class Ponte:
         self.cli.subscribe(self.t_grupo_sync_cmd(), qos=1)
         self.cli.subscribe(self.t_veloc("grupo", "set"), qos=1)
         self.cli.subscribe(self.t_grupo_perfil("set"), qos=1)
+        sensor = {
+            "name": "PC em uso",
+            "unique_id": "redragonduo_grupo_pc_em_uso",
+            "state_topic": self.t_pc_em_uso(),
+            "payload_on": "ON",
+            "payload_off": "OFF",
+            "icon": "mdi:monitor-account",
+            "availability": luz["availability"],
+            "device": disp,
+        }
+        self.cli.publish("%s/binary_sensor/redragonduo_grupo_pc_em_uso/config" % pre, json.dumps(sensor),
+                         qos=1, retain=True)
+        self.publicar_pc(getattr(self, "pc_bloqueado", None))
         self.publicar_estado_grupo()
 
     def estado_grupo(self):
@@ -1430,6 +1575,8 @@ def gui(iniciar_oculto=False):
     ponte.ao_mudar_status = lambda c: fila.put(("status", c))
     nucleo.ouvintes.append(lambda chave, origem: fila.put(("mudou", chave, origem)))
     espelho = Espelho(nucleo, log=log)
+    monitor = MonitorBloqueio(nucleo, log=log)
+    monitor.ao_mudar = ponte.publicar_pc
 
     topo = ttk.Frame(root, padding=8)
     topo.pack(fill="x")
@@ -1892,6 +2039,54 @@ def gui(iniciar_oculto=False):
         except Exception as e:
             _escrever_log("  ERRO no diagnostico: %s" % e)
 
+    def janela_automacoes():
+        c = dict(BLOQUEIO_PADRAO)
+        c.update(nucleo.salvos.get("_bloqueio", {}))
+        w = tk.Toplevel(root)
+        w.title("Automacoes")
+        w.transient(root)
+        w.resizable(False, False)
+        fr = ttk.Frame(w, padding=12)
+        fr.pack(fill="both", expand=True)
+        v_ativo = tk.BooleanVar(value=c["ativo"])
+        v_desb = tk.IntVar(value=int(c["perfil_desbloqueado"]))
+        v_bloq = tk.IntVar(value=int(c["perfil_bloqueado"]))
+        ttk.Label(fr, text="Windows bloqueado / desbloqueado", font=("Segoe UI", 10, "bold")).grid(
+            row=0, column=0, columnspan=2, sticky="w")
+        ttk.Checkbutton(fr, text="Trocar o perfil dos teclados quando o Windows bloquear e desbloquear",
+                        variable=v_ativo).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 6))
+        ttk.Label(fr, text="Perfil com o PC desbloqueado:").grid(row=2, column=0, sticky="w", pady=2)
+        ttk.Spinbox(fr, from_=1, to=3, textvariable=v_desb, width=4, state="readonly").grid(row=2, column=1,
+                                                                                            sticky="w")
+        ttk.Label(fr, text="Perfil com o PC bloqueado:").grid(row=3, column=0, sticky="w", pady=2)
+        ttk.Spinbox(fr, from_=1, to=3, textvariable=v_bloq, width=4, state="readonly").grid(row=3, column=1,
+                                                                                            sticky="w")
+        ttk.Label(fr, text="Configure antes cada perfil nos dois teclados (painel > Perfil > Aplicar).\n"
+                           "Ex.: perfil 2 com o efeito Desligado ou uma Respiracao fraca.",
+                  foreground="#666").grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        estado = monitor.estado
+        ttk.Label(fr, text="Estado agora: %s" % ("desconhecido" if estado is None else
+                                                  ("bloqueado" if estado else "desbloqueado")),
+                  foreground="#666").grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
+
+        def salvar():
+            with nucleo.trava:
+                nucleo.salvos["_bloqueio"] = {"ativo": bool(v_ativo.get()),
+                                              "perfil_desbloqueado": int(v_desb.get()),
+                                              "perfil_bloqueado": int(v_bloq.get())}
+                nucleo.salvar()
+            monitor.reiniciar()
+            _escrever_log("Automacao de bloqueio: %s" % (
+                "ligada (desbloqueado = perfil %d, bloqueado = perfil %d)" % (v_desb.get(), v_bloq.get())
+                if v_ativo.get() else "desligada"))
+            w.destroy()
+
+        bf = ttk.Frame(fr)
+        bf.grid(row=6, column=0, columnspan=2, sticky="e", pady=(12, 0))
+        ttk.Button(bf, text="Cancelar", command=w.destroy).pack(side="right")
+        ttk.Button(bf, text="Salvar", command=salvar).pack(side="right", padx=6)
+        w.grab_set()
+
     def janela_mqtt():
         c = mqtt_config(nucleo.salvos)
         w = tk.Toplevel(root)
@@ -1990,6 +2185,7 @@ def gui(iniciar_oculto=False):
     ttk.Button(topo, text="Diagnostico", command=fazer_diagnostico).pack(side="right", padx=4)
     ttk.Button(topo, text="MQTT / HA...", command=janela_mqtt).pack(side="right")
     ttk.Button(topo, text="Atualizacoes", command=lambda: checar_atualizacao(manual=True)).pack(side="right", padx=4)
+    ttk.Button(topo, text="Automacoes...", command=janela_automacoes).pack(side="right")
     aviso = ttk.Frame(root, padding=(8, 0))
     aviso.pack(before=corpo, fill="x")
     ttk.Label(aviso, text="Feche os apps oficiais da Redragon antes de usar.",
@@ -2041,6 +2237,7 @@ def gui(iniciar_oculto=False):
             return
         saindo["v"] = True
         espelho.parar()
+        monitor.parar()
         ponte.parar()
         if icone["obj"]:
             try:
@@ -2126,6 +2323,7 @@ def gui(iniciar_oculto=False):
     agendar_sync()
     atualizar_combo_mestre()
     espelho.iniciar()
+    monitor.iniciar()
     root.after(4000, lambda: checar_atualizacao(manual=False))
     root.after(150, processar)
     root.mainloop()
