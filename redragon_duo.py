@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.6.1"
+APP_VERSION = "2.7.0"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -1067,6 +1067,7 @@ class Ponte:
         self.anunciados = set()
         self.fabrica = fabrica_cliente or self._cliente_paho
         self.ao_mudar_status = None
+        self.ao_mudar_bloqueio = None   # chamada quando o HA muda a automacao de bloqueio
         self._parar = threading.Event()
         self._timer = None
         nucleo.ouvintes.append(self._mudou)
@@ -1113,6 +1114,24 @@ class Ponte:
 
     def t_grupo_perfil(self, sufixo):
         return "%s/grupo/profile/%s" % (self._base(), sufixo)
+
+    CAMPOS_BLOQUEIO = ("ativo", "perfil_bloqueado", "perfil_desbloqueado")
+
+    def t_bloq(self, campo, sufixo):
+        return "%s/grupo/bloqueio/%s/%s" % (self._base(), campo, sufixo)
+
+    def config_bloqueio(self):
+        c = dict(BLOQUEIO_PADRAO)
+        c.update(self.n.salvos.get("_bloqueio", {}))
+        return c
+
+    def publicar_bloqueio(self):
+        if not self.cli or not self.conectado:
+            return
+        c = self.config_bloqueio()
+        self.cli.publish(self.t_bloq("ativo", "state"), "ON" if c["ativo"] else "OFF", qos=1, retain=True)
+        for campo in ("perfil_bloqueado", "perfil_desbloqueado"):
+            self.cli.publish(self.t_bloq(campo, "state"), str(int(c[campo])), qos=1, retain=True)
 
     def t_estado_pc(self):
         return "%s/grupo/pc/state" % self._base()
@@ -1315,6 +1334,34 @@ class Ponte:
         }
         self.cli.publish("%s/sensor/redragonduo_grupo_estado_pc/config" % pre, json.dumps(sensor),
                          qos=1, retain=True)
+        troca = {
+            "name": "Trocar perfil ao bloquear",
+            "unique_id": "redragonduo_grupo_bloqueio_ativo",
+            "command_topic": self.t_bloq("ativo", "set"),
+            "state_topic": self.t_bloq("ativo", "state"),
+            "icon": "mdi:account-lock",
+            "availability": luz["availability"],
+            "device": disp,
+        }
+        self.cli.publish("%s/switch/redragonduo_grupo_bloqueio_ativo/config" % pre, json.dumps(troca),
+                         qos=1, retain=True)
+        for campo, nome, icone in (("perfil_bloqueado", "Perfil bloqueado", "mdi:lock"),
+                                   ("perfil_desbloqueado", "Perfil desbloqueado", "mdi:lock-open-variant")):
+            sel = {
+                "name": nome,
+                "unique_id": "redragonduo_grupo_%s" % campo,
+                "command_topic": self.t_bloq(campo, "set"),
+                "state_topic": self.t_bloq(campo, "state"),
+                "options": ["1", "2", "3"],
+                "icon": icone,
+                "availability": luz["availability"],
+                "device": disp,
+            }
+            self.cli.publish("%s/select/redragonduo_grupo_%s/config" % (pre, campo), json.dumps(sel),
+                             qos=1, retain=True)
+        for campo in self.CAMPOS_BLOQUEIO:
+            self.cli.subscribe(self.t_bloq(campo, "set"), qos=1)
+        self.publicar_bloqueio()
         # remove o sensor antigo "PC em uso" (v2.6.0): config vazia apaga a entidade no HA
         self.cli.publish("%s/binary_sensor/redragonduo_grupo_pc_em_uso/config" % pre, "", qos=1, retain=True)
         self.cli.publish("%s/grupo/pc_em_uso/state" % self._base(), "", qos=1, retain=True)
@@ -1448,6 +1495,22 @@ class Ponte:
             self.log("HA -> Teclados (todos): perfil %s" % payload.strip())
             self.n.mudar_perfil(int(payload.strip()), origem="mqtt")
             return
+        for campo in self.CAMPOS_BLOQUEIO:
+            if topico == self.t_bloq(campo, "set"):
+                valor = payload.strip()
+                with self.n.trava:
+                    c = self.config_bloqueio()
+                    if campo == "ativo":
+                        c["ativo"] = valor.upper() == "ON"
+                    else:
+                        c[campo] = max(1, min(3, int(valor)))
+                    self.n.salvos["_bloqueio"] = c
+                    self.n.salvar()
+                self.log("HA -> automacao de bloqueio: %s = %s" % (campo, valor))
+                self.publicar_bloqueio()
+                if self.ao_mudar_bloqueio:
+                    self.ao_mudar_bloqueio()
+                return
         if topico == self.t_grupo_sync_cmd():
             self.log("HA -> Teclados: sincronizar efeitos")
             self.n.sincronizar()
@@ -1580,6 +1643,7 @@ def gui(iniciar_oculto=False):
     espelho = Espelho(nucleo, log=log)
     monitor = MonitorBloqueio(nucleo, log=log)
     monitor.ao_mudar = ponte.publicar_pc
+    ponte.ao_mudar_bloqueio = monitor.reiniciar
 
     topo = ttk.Frame(root, padding=8)
     topo.pack(fill="x")
@@ -2079,6 +2143,7 @@ def gui(iniciar_oculto=False):
                                               "perfil_bloqueado": int(v_bloq.get())}
                 nucleo.salvar()
             monitor.reiniciar()
+            ponte.publicar_bloqueio()
             _escrever_log("Automacao de bloqueio: %s" % (
                 "ligada (desbloqueado = perfil %d, bloqueado = perfil %d)" % (v_desb.get(), v_bloq.get())
                 if v_ativo.get() else "desligada"))
