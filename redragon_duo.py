@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.7.0"
+APP_VERSION = "2.8.0"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -651,6 +651,31 @@ class Nucleo:
         with self.trava:
             enviar(teclado["path"], pacotes, self.log)
 
+    def ativar_perfil_rapido(self, perfil, espera_trava=3.0):
+        """So muda o perfil ativo de todos os teclados, sem ler nada (usado no desligamento,
+        quando o Windows da poucos segundos). Nao fica preso esperando a trava."""
+        perfil = int(perfil)
+        if perfil not in PROFILE_BASE:
+            return 0
+        pegou = self.trava.acquire(timeout=espera_trava)
+        feitos = 0
+        try:
+            for t in [x for x in self.teclados if x["tipo"] == "sonix"]:
+                try:
+                    enviar(t["path"], pacotes_perfil_ativo(perfil), lambda *_: None)
+                    self.salvos.setdefault(t["chave"], {})["profile"] = perfil
+                    feitos += 1
+                except Exception:
+                    pass
+            try:
+                salvar_config(self.salvos)
+            except Exception:
+                pass
+        finally:
+            if pegou:
+                self.trava.release()
+        return feitos
+
     def mudar_perfil(self, perfil, origem="perfil", ja_esta=()):
         """Coloca todos os teclados SONiX/Evision no perfil indicado (1-3) e le a
         configuracao gravada nesse perfil de cada um, para a janela e o HA."""
@@ -743,7 +768,7 @@ class Nucleo:
                 self.log("  aviso: %s" % e)
 
 
-BLOQUEIO_PADRAO = {"ativo": False, "perfil_desbloqueado": 1, "perfil_bloqueado": 2}
+BLOQUEIO_PADRAO = {"ativo": False, "perfil_desbloqueado": 1, "perfil_bloqueado": 2, "no_desligar": True}
 
 
 import ctypes as _ct
@@ -807,6 +832,89 @@ def pc_bloqueado():
     except Exception:
         pass
     return None
+
+
+class MonitorDesligamento:
+    """Janela oculta do Windows que recebe o aviso de desligar / reiniciar / sair da conta.
+    Age so no WM_ENDSESSION com wParam=TRUE (encerramento confirmado), nunca no
+    WM_QUERYENDSESSION, que ainda pode ser cancelado por outro programa.
+    Precisa ser uma janela de nivel superior comum (invisivel): janelas 'message-only'
+    nao recebem esse aviso."""
+
+    WM_QUERYENDSESSION = 0x0011
+    WM_ENDSESSION = 0x0016
+
+    def __init__(self, ao_desligar, log=print):
+        self.ao_desligar = ao_desligar
+        self.log = log
+        self.executado = False
+        self._proc = None
+
+    def iniciar(self):
+        if os.name != "nt":
+            return
+        threading.Thread(target=self._laco, daemon=True).start()
+
+    def disparar(self):
+        """Executa uma unica vez (o Windows manda os dois avisos)."""
+        if self.executado:
+            return
+        self.executado = True
+        try:
+            self.ao_desligar()
+        except Exception as e:
+            self.log("Desligamento: erro (%s)" % e)
+
+    def _laco(self):
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        LRESULT = ctypes.c_ssize_t
+        WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.DefWindowProcW.restype = LRESULT
+        user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+                                           ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                           wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID]
+        user32.CreateWindowExW.restype = wintypes.HWND
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+
+        class WNDCLASSW(ctypes.Structure):
+            _fields_ = [("style", wintypes.UINT), ("lpfnWndProc", WNDPROC), ("cbClsExtra", ctypes.c_int),
+                        ("cbWndExtra", ctypes.c_int), ("hInstance", wintypes.HINSTANCE),
+                        ("hIcon", wintypes.HICON), ("hCursor", wintypes.HANDLE),
+                        ("hbrBackground", wintypes.HBRUSH), ("lpszMenuName", wintypes.LPCWSTR),
+                        ("lpszClassName", wintypes.LPCWSTR)]
+
+        def proc(hwnd, msg, wparam, lparam):
+            if msg == self.WM_QUERYENDSESSION:
+                return 1                    # pode desligar (ainda pode ser cancelado por outro app)
+            if msg == self.WM_ENDSESSION:
+                if wparam:                  # TRUE = o encerramento foi confirmado
+                    self.disparar()
+                return 0
+            return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+        self._proc = WNDPROC(proc)          # manter a referencia viva
+        inst = kernel32.GetModuleHandleW(None)
+        wc = WNDCLASSW()
+        wc.lpfnWndProc = self._proc
+        wc.hInstance = inst
+        wc.lpszClassName = "RedragonDuoDesligamento"
+        if not user32.RegisterClassW(ctypes.byref(wc)):
+            self.log("Desligamento: nao consegui registrar a janela de aviso.")
+            return
+        hwnd = user32.CreateWindowExW(0, "RedragonDuoDesligamento", "RedragonDuo", 0,
+                                      0, 0, 0, 0, None, None, inst, None)
+        if not hwnd:
+            self.log("Desligamento: nao consegui criar a janela de aviso.")
+            return
+        msg = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
 
 
 class MonitorBloqueio:
@@ -1115,7 +1223,7 @@ class Ponte:
     def t_grupo_perfil(self, sufixo):
         return "%s/grupo/profile/%s" % (self._base(), sufixo)
 
-    CAMPOS_BLOQUEIO = ("ativo", "perfil_bloqueado", "perfil_desbloqueado")
+    CAMPOS_BLOQUEIO = ("ativo", "perfil_bloqueado", "perfil_desbloqueado", "no_desligar")
 
     def t_bloq(self, campo, sufixo):
         return "%s/grupo/bloqueio/%s/%s" % (self._base(), campo, sufixo)
@@ -1130,6 +1238,8 @@ class Ponte:
             return
         c = self.config_bloqueio()
         self.cli.publish(self.t_bloq("ativo", "state"), "ON" if c["ativo"] else "OFF", qos=1, retain=True)
+        self.cli.publish(self.t_bloq("no_desligar", "state"), "ON" if c["no_desligar"] else "OFF",
+                         qos=1, retain=True)
         for campo in ("perfil_bloqueado", "perfil_desbloqueado"):
             self.cli.publish(self.t_bloq(campo, "state"), str(int(c[campo])), qos=1, retain=True)
 
@@ -1345,6 +1455,17 @@ class Ponte:
         }
         self.cli.publish("%s/switch/redragonduo_grupo_bloqueio_ativo/config" % pre, json.dumps(troca),
                          qos=1, retain=True)
+        desl = {
+            "name": "Perfil bloqueado ao desligar",
+            "unique_id": "redragonduo_grupo_bloqueio_no_desligar",
+            "command_topic": self.t_bloq("no_desligar", "set"),
+            "state_topic": self.t_bloq("no_desligar", "state"),
+            "icon": "mdi:power",
+            "availability": luz["availability"],
+            "device": disp,
+        }
+        self.cli.publish("%s/switch/redragonduo_grupo_bloqueio_no_desligar/config" % pre, json.dumps(desl),
+                         qos=1, retain=True)
         for campo, nome, icone in (("perfil_bloqueado", "Perfil bloqueado", "mdi:lock"),
                                    ("perfil_desbloqueado", "Perfil desbloqueado", "mdi:lock-open-variant")):
             sel = {
@@ -1500,8 +1621,8 @@ class Ponte:
                 valor = payload.strip()
                 with self.n.trava:
                     c = self.config_bloqueio()
-                    if campo == "ativo":
-                        c["ativo"] = valor.upper() == "ON"
+                    if campo in ("ativo", "no_desligar"):
+                        c[campo] = valor.upper() == "ON"
                     else:
                         c[campo] = max(1, min(3, int(valor)))
                     self.n.salvos["_bloqueio"] = c
@@ -1643,6 +1764,16 @@ def gui(iniciar_oculto=False):
     espelho = Espelho(nucleo, log=log)
     monitor = MonitorBloqueio(nucleo, log=log)
     monitor.ao_mudar = ponte.publicar_pc
+
+    def ao_desligar_windows():
+        c = dict(BLOQUEIO_PADRAO)
+        c.update(nucleo.salvos.get("_bloqueio", {}))
+        if not c["no_desligar"]:
+            return
+        n = nucleo.ativar_perfil_rapido(c["perfil_bloqueado"])
+        log("Windows desligando: perfil %d ativado em %d teclado(s)." % (c["perfil_bloqueado"], n))
+
+    desligamento = MonitorDesligamento(ao_desligar_windows, log=log)
     ponte.ao_mudar_bloqueio = monitor.reiniciar
 
     topo = ttk.Frame(root, padding=8)
@@ -2118,6 +2249,7 @@ def gui(iniciar_oculto=False):
         v_ativo = tk.BooleanVar(value=c["ativo"])
         v_desb = tk.IntVar(value=int(c["perfil_desbloqueado"]))
         v_bloq = tk.IntVar(value=int(c["perfil_bloqueado"]))
+        v_desl = tk.BooleanVar(value=bool(c["no_desligar"]))
         ttk.Label(fr, text="Windows bloqueado / desbloqueado", font=("Segoe UI", 10, "bold")).grid(
             row=0, column=0, columnspan=2, sticky="w")
         ttk.Checkbutton(fr, text="Trocar o perfil dos teclados quando o Windows bloquear e desbloquear",
@@ -2135,12 +2267,16 @@ def gui(iniciar_oculto=False):
         ttk.Label(fr, text="Estado agora: %s" % ("desconhecido" if estado is None else
                                                   ("bloqueado" if estado else "desbloqueado")),
                   foreground="#666").grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(fr, text="Ao desligar / reiniciar o Windows, deixar os teclados no perfil bloqueado\n"
+                                 "(eles ja ligam nesse perfil na proxima vez)",
+                        variable=v_desl).grid(row=6, column=0, columnspan=2, sticky="w", pady=(10, 0))
 
         def salvar():
             with nucleo.trava:
                 nucleo.salvos["_bloqueio"] = {"ativo": bool(v_ativo.get()),
                                               "perfil_desbloqueado": int(v_desb.get()),
-                                              "perfil_bloqueado": int(v_bloq.get())}
+                                              "perfil_bloqueado": int(v_bloq.get()),
+                                              "no_desligar": bool(v_desl.get())}
                 nucleo.salvar()
             monitor.reiniciar()
             ponte.publicar_bloqueio()
@@ -2150,7 +2286,7 @@ def gui(iniciar_oculto=False):
             w.destroy()
 
         bf = ttk.Frame(fr)
-        bf.grid(row=6, column=0, columnspan=2, sticky="e", pady=(12, 0))
+        bf.grid(row=7, column=0, columnspan=2, sticky="e", pady=(12, 0))
         ttk.Button(bf, text="Cancelar", command=w.destroy).pack(side="right")
         ttk.Button(bf, text="Salvar", command=salvar).pack(side="right", padx=6)
         w.grab_set()
@@ -2392,6 +2528,7 @@ def gui(iniciar_oculto=False):
     atualizar_combo_mestre()
     espelho.iniciar()
     monitor.iniciar()
+    desligamento.iniciar()
     root.after(4000, lambda: checar_atualizacao(manual=False))
     root.after(150, processar)
     root.mainloop()
