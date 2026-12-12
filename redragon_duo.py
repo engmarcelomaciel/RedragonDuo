@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.6.1"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -1114,14 +1114,14 @@ class Ponte:
     def t_grupo_perfil(self, sufixo):
         return "%s/grupo/profile/%s" % (self._base(), sufixo)
 
-    def t_pc_em_uso(self):
-        return "%s/grupo/pc_em_uso/state" % self._base()
+    def t_estado_pc(self):
+        return "%s/grupo/pc/state" % self._base()
 
     def publicar_pc(self, bloqueado):
-        """Sensor 'PC em uso': ON = Windows desbloqueado."""
+        """Sensor 'Estado do PC': Bloqueado / Desbloqueado."""
         self.pc_bloqueado = bloqueado
         if self.cli and self.conectado and bloqueado is not None:
-            self.cli.publish(self.t_pc_em_uso(), "OFF" if bloqueado else "ON", qos=1, retain=True)
+            self.cli.publish(self.t_estado_pc(), "Bloqueado" if bloqueado else "Desbloqueado", qos=1, retain=True)
 
     def _entidade_velocidade(self, tid, unico, disp, disponib):
         return {
@@ -1304,17 +1304,20 @@ class Ponte:
         self.cli.subscribe(self.t_veloc("grupo", "set"), qos=1)
         self.cli.subscribe(self.t_grupo_perfil("set"), qos=1)
         sensor = {
-            "name": "PC em uso",
-            "unique_id": "redragonduo_grupo_pc_em_uso",
-            "state_topic": self.t_pc_em_uso(),
-            "payload_on": "ON",
-            "payload_off": "OFF",
-            "icon": "mdi:monitor-account",
+            "name": "Estado do PC",
+            "unique_id": "redragonduo_grupo_estado_pc",
+            "state_topic": self.t_estado_pc(),
+            "device_class": "enum",
+            "options": ["Desbloqueado", "Bloqueado"],
+            "icon": "mdi:monitor-lock",
             "availability": luz["availability"],
             "device": disp,
         }
-        self.cli.publish("%s/binary_sensor/redragonduo_grupo_pc_em_uso/config" % pre, json.dumps(sensor),
+        self.cli.publish("%s/sensor/redragonduo_grupo_estado_pc/config" % pre, json.dumps(sensor),
                          qos=1, retain=True)
+        # remove o sensor antigo "PC em uso" (v2.6.0): config vazia apaga a entidade no HA
+        self.cli.publish("%s/binary_sensor/redragonduo_grupo_pc_em_uso/config" % pre, "", qos=1, retain=True)
+        self.cli.publish("%s/grupo/pc_em_uso/state" % self._base(), "", qos=1, retain=True)
         self.publicar_pc(getattr(self, "pc_bloqueado", None))
         self.publicar_estado_grupo()
 
