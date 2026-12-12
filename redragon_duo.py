@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.8.0"
+APP_VERSION = "2.9.0"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -1776,14 +1776,28 @@ def gui(iniciar_oculto=False):
     desligamento = MonitorDesligamento(ao_desligar_windows, log=log)
     ponte.ao_mudar_bloqueio = monitor.reiniciar
 
-    topo = ttk.Frame(root, padding=8)
+    root.minsize(900, 600)
+    root.geometry("1040x660")
+    estilo = ttk.Style(root)
+    try:
+        estilo.configure("Acao.TButton", padding=(12, 5))
+        estilo.configure("Titulo.TLabel", font=("Segoe UI", 10, "bold"))
+        estilo.configure("Dica.TLabel", foreground="#666")
+    except Exception:
+        pass
+    topo = ttk.Frame(root, padding=(10, 8, 10, 8))
     topo.pack(fill="x")
-    corpo = ttk.Frame(root, padding=(8, 0))
+    ttk.Separator(root).pack(fill="x")
+    status_bar = ttk.Frame(root, padding=(4, 3))
+    status_bar.pack(side="bottom", fill="x")
+    ttk.Separator(root).pack(side="bottom", fill="x")
+    rodape = ttk.LabelFrame(root, text=" Registro ", padding=(6, 4))
+    rodape.pack(side="bottom", fill="x", padx=10, pady=(0, 8))
+    corpo = ttk.Frame(root, padding=(6, 8))
     corpo.pack(fill="both", expand=True)
-    rodape = ttk.Frame(root, padding=8)
-    rodape.pack(fill="both")
 
-    log_box = tk.Text(rodape, height=7, state="disabled", font=("Consolas", 9))
+    log_box = tk.Text(rodape, height=6, state="disabled", font=("Consolas", 9), relief="flat",
+                      background="#fafafa")
     log_box.pack(fill="both", expand=True)
 
     def _escrever_log(msg):
@@ -2237,58 +2251,94 @@ def gui(iniciar_oculto=False):
         except Exception as e:
             _escrever_log("  ERRO no diagnostico: %s" % e)
 
-    def janela_automacoes():
+    def janela_automacoes(aba=0):
         c = dict(BLOQUEIO_PADRAO)
         c.update(nucleo.salvos.get("_bloqueio", {}))
         w = tk.Toplevel(root)
-        w.title("Automacoes")
+        w.title("Automações")
         w.transient(root)
         w.resizable(False, False)
-        fr = ttk.Frame(w, padding=12)
-        fr.pack(fill="both", expand=True)
+        caixa = ttk.Frame(w, padding=12)
+        caixa.pack(fill="both", expand=True)
+        abas = ttk.Notebook(caixa)
+        abas.pack(fill="both", expand=True)
+
+        # --- aba 1: bloqueio do Windows
+        a1 = ttk.Frame(abas, padding=12)
+        abas.add(a1, text="  Bloqueio do Windows  ")
         v_ativo = tk.BooleanVar(value=c["ativo"])
         v_desb = tk.IntVar(value=int(c["perfil_desbloqueado"]))
         v_bloq = tk.IntVar(value=int(c["perfil_bloqueado"]))
         v_desl = tk.BooleanVar(value=bool(c["no_desligar"]))
-        ttk.Label(fr, text="Windows bloqueado / desbloqueado", font=("Segoe UI", 10, "bold")).grid(
-            row=0, column=0, columnspan=2, sticky="w")
-        ttk.Checkbutton(fr, text="Trocar o perfil dos teclados quando o Windows bloquear e desbloquear",
-                        variable=v_ativo).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 6))
-        ttk.Label(fr, text="Perfil com o PC desbloqueado:").grid(row=2, column=0, sticky="w", pady=2)
-        ttk.Spinbox(fr, from_=1, to=3, textvariable=v_desb, width=4, state="readonly").grid(row=2, column=1,
-                                                                                            sticky="w")
-        ttk.Label(fr, text="Perfil com o PC bloqueado:").grid(row=3, column=0, sticky="w", pady=2)
-        ttk.Spinbox(fr, from_=1, to=3, textvariable=v_bloq, width=4, state="readonly").grid(row=3, column=1,
-                                                                                            sticky="w")
-        ttk.Label(fr, text="Configure antes cada perfil nos dois teclados (painel > Perfil > Aplicar).\n"
-                           "Ex.: perfil 2 com o efeito Desligado ou uma Respiracao fraca.",
-                  foreground="#666").grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        ttk.Checkbutton(a1, text="Trocar o perfil dos teclados quando o Windows bloquear e desbloquear",
+                        variable=v_ativo).grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(a1, text="Perfil com o PC desbloqueado:").grid(row=1, column=0, sticky="w", pady=(10, 2))
+        ttk.Spinbox(a1, from_=1, to=3, textvariable=v_desb, width=4, state="readonly").grid(
+            row=1, column=1, sticky="w", pady=(10, 2))
+        ttk.Label(a1, text="Perfil com o PC bloqueado:").grid(row=2, column=0, sticky="w", pady=2)
+        ttk.Spinbox(a1, from_=1, to=3, textvariable=v_bloq, width=4, state="readonly").grid(
+            row=2, column=1, sticky="w")
+        ttk.Checkbutton(a1, text="Ao desligar ou reiniciar o Windows, deixar os teclados no perfil bloqueado",
+                        variable=v_desl).grid(row=3, column=0, columnspan=2, sticky="w", pady=(12, 0))
+        ttk.Label(a1, text="Os teclados guardam o perfil ativo: na próxima vez que o PC ligar,\n"
+                           "eles já sobem no perfil bloqueado (inclusive na tela de login).",
+                  style="Dica.TLabel").grid(row=4, column=0, columnspan=2, sticky="w", padx=(20, 0))
         estado = monitor.estado
-        ttk.Label(fr, text="Estado agora: %s" % ("desconhecido" if estado is None else
+        ttk.Label(a1, text="Estado agora: %s" % ("desconhecido" if estado is None else
                                                   ("bloqueado" if estado else "desbloqueado")),
-                  foreground="#666").grid(row=5, column=0, columnspan=2, sticky="w", pady=(4, 0))
-        ttk.Checkbutton(fr, text="Ao desligar / reiniciar o Windows, deixar os teclados no perfil bloqueado\n"
-                                 "(eles ja ligam nesse perfil na proxima vez)",
-                        variable=v_desl).grid(row=6, column=0, columnspan=2, sticky="w", pady=(10, 0))
+                  style="Dica.TLabel").grid(row=5, column=0, columnspan=2, sticky="w", pady=(12, 0))
+
+        # --- aba 2: perfis
+        a2 = ttk.Frame(abas, padding=12)
+        abas.add(a2, text="  Perfis  ")
+        nomes = nomes_mestre()
+        v_mestre = tk.StringVar(value=nome_mestre_atual() or "(ninguém)")
+        ttk.Label(a2, text="Os outros teclados seguem o perfil do:").grid(row=0, column=0, sticky="w")
+        ttk.Combobox(a2, textvariable=v_mestre, values=list(nomes), state="readonly", width=18).grid(
+            row=0, column=1, sticky="w", padx=(8, 0))
+        ttk.Label(a2, text="Ao apertar um botão de perfil nesse teclado, os outros vão para o mesmo perfil.\n"
+                           "Os perfis 1 a 3 são espelhados (o Mitra não tem o perfil 4).",
+                  style="Dica.TLabel").grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        # --- aba 3: sincronizacao
+        a3 = ttk.Frame(abas, padding=12)
+        abas.add(a3, text="  Sincronização  ")
+        v_sync = tk.IntVar(value=int(var_auto_sync.get()))
+        ttk.Label(a3, text="Ressincronizar os efeitos a cada").grid(row=0, column=0, sticky="w")
+        ttk.Spinbox(a3, from_=0, to=240, increment=5, textvariable=v_sync, width=5).grid(
+            row=0, column=1, sticky="w", padx=6)
+        ttk.Label(a3, text="minutos (0 = não ressincronizar)").grid(row=0, column=2, sticky="w")
+        ttk.Label(a3, text="Cada teclado roda o efeito com o próprio relógio e eles se separam com o tempo.\n"
+                           "Use o mesmo efeito e a mesma velocidade nos dois.",
+                  style="Dica.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 0))
+
+        abas.select(aba)
 
         def salvar():
+            try:
+                minutos = max(0, int(v_sync.get()))
+            except (ValueError, tk.TclError):
+                minutos = 0
             with nucleo.trava:
                 nucleo.salvos["_bloqueio"] = {"ativo": bool(v_ativo.get()),
                                               "perfil_desbloqueado": int(v_desb.get()),
                                               "perfil_bloqueado": int(v_bloq.get()),
                                               "no_desligar": bool(v_desl.get())}
+                nucleo.salvos["_perfil_mestre"] = nomes.get(v_mestre.get(), "")
                 nucleo.salvar()
+            var_auto_sync.set(minutos)
+            agendar_sync()
             monitor.reiniciar()
+            espelho.reiniciar()
             ponte.publicar_bloqueio()
-            _escrever_log("Automacao de bloqueio: %s" % (
-                "ligada (desbloqueado = perfil %d, bloqueado = perfil %d)" % (v_desb.get(), v_bloq.get())
-                if v_ativo.get() else "desligada"))
+            atualizar_status()
+            _escrever_log("Automações salvas.")
             w.destroy()
 
-        bf = ttk.Frame(fr)
-        bf.grid(row=7, column=0, columnspan=2, sticky="e", pady=(12, 0))
+        bf = ttk.Frame(caixa)
+        bf.pack(fill="x", pady=(12, 0))
         ttk.Button(bf, text="Cancelar", command=w.destroy).pack(side="right")
-        ttk.Button(bf, text="Salvar", command=salvar).pack(side="right", padx=6)
+        ttk.Button(bf, text="Salvar", style="Acao.TButton", command=salvar).pack(side="right", padx=6)
         w.grab_set()
 
     def janela_mqtt():
@@ -2330,22 +2380,8 @@ def gui(iniciar_oculto=False):
         ttk.Checkbutton(fr, text="Aplicar a configuracao salva ao abrir o app",
                         variable=v["aplicar_ao_iniciar"]).grid(row=n + 2, column=0, columnspan=2, sticky="w",
                                                                pady=(8, 0))
-        def abrir_inicializar():
-            messagebox.showinfo(
-                APP_NAME,
-                "Para o app abrir sozinho na bandeja quando o Windows iniciar:\n\n"
-                "1. Na pasta que vai abrir, clique com o botao direito > Novo > Atalho.\n"
-                "2. Aponte para o RedragonDuo.exe e termine.\n"
-                "3. Botao direito no atalho > Propriedades > no campo Destino, depois das aspas, "
-                "acrescente:  --bandeja\n\nExemplo:\n\"C:\\Apps\\RedragonDuo\\RedragonDuo.exe\" --bandeja",
-                parent=w)
-            try:
-                os.startfile("shell:startup")
-            except Exception as e:
-                messagebox.showerror(APP_NAME, str(e), parent=w)
-
-        ttk.Button(fr, text="Iniciar com o Windows (abrir pasta Inicializar)...",
-                   command=abrir_inicializar).grid(row=n + 3, column=0, columnspan=2, sticky="w", pady=(4, 0))
+        ttk.Label(fr, text="Para iniciar com o Windows: menu Configurações > Iniciar com o Windows.",
+                  style="Dica.TLabel").grid(row=n + 3, column=0, columnspan=2, sticky="w", pady=(4, 0))
         ttk.Label(fr, text="A senha fica guardada criptografada para o seu usuario do Windows.",
                   foreground="#666").grid(row=n + 4, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
@@ -2380,52 +2416,155 @@ def gui(iniciar_oculto=False):
         except Exception as e:
             _escrever_log("MQTT: nao consegui iniciar: %s" % e)
 
-    # ------------------------------------------------------------------ topo
-    ttk.Button(topo, text="Atualizar lista", command=montar).pack(side="left")
-    lbl_status = ttk.Label(topo, textvariable=var_status, foreground="#888")
-    lbl_status.pack(side="left", padx=12)
-    ttk.Button(topo, text="Aplicar em todos", command=aplicar_todos).pack(side="right")
-    ttk.Button(topo, text="Sincronizar", command=sincronizar).pack(side="right", padx=(0, 4))
-    ttk.Button(topo, text="Diagnostico", command=fazer_diagnostico).pack(side="right", padx=4)
-    ttk.Button(topo, text="MQTT / HA...", command=janela_mqtt).pack(side="right")
-    ttk.Button(topo, text="Atualizacoes", command=lambda: checar_atualizacao(manual=True)).pack(side="right", padx=4)
-    ttk.Button(topo, text="Automacoes...", command=janela_automacoes).pack(side="right")
-    aviso = ttk.Frame(root, padding=(8, 0))
-    aviso.pack(before=corpo, fill="x")
-    ttk.Label(aviso, text="Feche os apps oficiais da Redragon antes de usar.",
-              foreground="#a00").pack(side="left")
-    ttk.Label(aviso, text="min (0 = nao)").pack(side="right")
-    var_mestre = tk.StringVar()
-    combo_mestre = ttk.Combobox(aviso, textvariable=var_mestre, state="readonly", width=12)
-    ttk.Spinbox(aviso, from_=0, to=240, increment=5, width=4, textvariable=var_auto_sync,
-                command=agendar_sync).pack(side="right", padx=2)
-    ttk.Label(aviso, text="Ressincronizar a cada").pack(side="right")
-    combo_mestre.pack(side="right", padx=(2, 16))
-    ttk.Label(aviso, text="Perfil segue o:").pack(side="right")
+    # ------------------------------------------------------------------ barra de ferramentas
+    ttk.Button(topo, text="Atualizar teclados", style="Acao.TButton", command=lambda: montar()).pack(side="left")
+    ttk.Button(topo, text="Aplicar em todos", style="Acao.TButton",
+               command=lambda: aplicar_todos()).pack(side="left", padx=(6, 0))
+    ttk.Button(topo, text="Sincronizar efeitos", style="Acao.TButton",
+               command=lambda: sincronizar()).pack(side="left", padx=(6, 0))
+    ttk.Button(topo, text="Automações...", style="Acao.TButton",
+               command=lambda: janela_automacoes()).pack(side="right")
+    ttk.Button(topo, text="MQTT / Home Assistant...", style="Acao.TButton",
+               command=lambda: janela_mqtt()).pack(side="right", padx=(0, 6))
+
+    # ------------------------------------------------------------------ barra de status
+    lbl_status = ttk.Label(status_bar, textvariable=var_status, foreground="#888")
+    lbl_status.pack(side="left", padx=(6, 10))
+    var_st_perfil = tk.StringVar()
+    var_st_bloq = tk.StringVar()
+    var_st_inicio = tk.StringVar()
+    for v_st in (var_st_perfil, var_st_bloq, var_st_inicio):
+        ttk.Separator(status_bar, orient="vertical").pack(side="left", fill="y", pady=2)
+        ttk.Label(status_bar, textvariable=v_st).pack(side="left", padx=10)
+    ttk.Label(status_bar, text="versão %s" % APP_VERSION, foreground="#888").pack(side="right", padx=8)
+    var_inicio = tk.BooleanVar(value=False)
 
     def nomes_mestre():
-        nomes = {"(ninguem)": ""}
+        nomes = {"(ninguém)": ""}
         for t in nucleo.teclados:
             if t["tipo"] == "sonix":
                 nomes[nucleo.config(t).get("nome") or t["chave"][-8:]] = t["chave"]
         return nomes
 
-    def atualizar_combo_mestre():
-        nomes = nomes_mestre()
-        combo_mestre.configure(values=list(nomes))
+    def nome_mestre_atual():
         atual = nucleo.salvos.get("_perfil_mestre", "")
-        var_mestre.set(next((n for n, ch in nomes.items() if ch == atual), "(ninguem)"))
+        if not atual:
+            return ""
+        return next((n for n, ch in nomes_mestre().items() if ch == atual), "")
 
-    def escolher_mestre(_evento=None):
-        ch = nomes_mestre().get(var_mestre.get(), "")
-        with nucleo.trava:
-            nucleo.salvos["_perfil_mestre"] = ch
-            nucleo.salvar()
-        espelho.reiniciar()
-        _escrever_log("Espelho de perfil: %s" % ("desligado" if not ch else
-                                                  "os outros teclados seguem o perfil do '%s'" % var_mestre.get()))
+    def atualizar_status():
+        mest = nome_mestre_atual()
+        var_st_perfil.set("Perfil segue: %s" % (mest or "ninguém"))
+        c = dict(BLOQUEIO_PADRAO)
+        c.update(nucleo.salvos.get("_bloqueio", {}))
+        var_st_bloq.set("Bloqueio: %s" % ("desbloqueado %d / bloqueado %d" % (c["perfil_desbloqueado"],
+                                                                             c["perfil_bloqueado"])
+                                          if c["ativo"] else "desligado"))
+        var_st_inicio.set("Iniciar com o Windows: %s" % ("sim" if var_inicio.get() else "não"))
 
-    combo_mestre.bind("<<ComboboxSelected>>", escolher_mestre)
+    atualizar_combo_mestre = atualizar_status   # nome antigo, usado ao montar a lista
+
+    # ------------------------------------------------------------------ iniciar com o Windows
+    def alternar_inicio():
+        desejado = bool(var_inicio.get())
+        var_inicio.set(not desejado)            # so muda de verdade depois de confirmado
+        if os.name != "nt" or not getattr(sys, "frozen", False):
+            messagebox.showinfo(APP_NAME, "Disponível só no RedragonDuo.exe, no Windows.", parent=root)
+            return
+        _escrever_log("%s o início com o Windows - confirme o pedido de permissão do Windows..."
+                      % ("Ativando" if desejado else "Desativando"))
+
+        def trabalho():
+            try:
+                ok, msg = tarefa_configurar(desejado)
+            except Exception as e:
+                ok, msg = False, str(e)
+            fila.put(("inicio", desejado, ok, msg))
+        threading.Thread(target=trabalho, daemon=True).start()
+
+    def ler_inicio():
+        threading.Thread(target=lambda: fila.put(("inicio_estado", tarefa_existe())), daemon=True).start()
+
+    def resultado_inicio(desejado, ok, msg):
+        existe = tarefa_existe()
+        var_inicio.set(existe)
+        atualizar_status()
+        if ok and existe == desejado:
+            _escrever_log("Início com o Windows %s." % ("ativado (abre logo após o login)" if existe else
+                                                         "desativado"))
+            antigos = atalhos_inicializar_antigos() if existe else []
+            if antigos and messagebox.askyesno(
+                    APP_NAME, "Encontrei atalho(s) antigo(s) do Redragon Duo na pasta Inicializar:\n\n%s\n\n"
+                              "Eles não são mais necessários. Remover?"
+                              % "\n".join(os.path.basename(x) for x in antigos), parent=root):
+                for x in antigos:
+                    try:
+                        os.remove(x)
+                        _escrever_log("Atalho antigo removido: %s" % os.path.basename(x))
+                    except OSError as e:
+                        _escrever_log("Não consegui remover %s: %s" % (os.path.basename(x), e))
+        else:
+            messagebox.showwarning(APP_NAME, "Não foi possível %s o início com o Windows.\n\n%s"
+                                   % ("ativar" if desejado else "desativar", msg or "Tente de novo."),
+                                   parent=root)
+
+    # ------------------------------------------------------------------ menus
+    def abrir_pasta(caminho):
+        try:
+            os.startfile(caminho)
+        except Exception as e:
+            messagebox.showerror(APP_NAME, str(e), parent=root)
+
+    def dicas():
+        messagebox.showinfo("Dicas de uso", (
+            "- Feche os apps oficiais da Redragon (inclusive o ícone perto do relógio) antes de usar.\n"
+            "- Identificar: o teclado do painel pisca em branco por 2 segundos.\n"
+            "- As setas no painel mudam a ordem dos teclados na janela.\n"
+            "- Cada teclado tem 3 perfis: escolha o perfil no painel, ajuste e clique em Aplicar.\n"
+            "- Fechar a janela só esconde o app; ele continua na bandeja (e no Home Assistant).\n"
+            "- Para sair de vez: Arquivo > Sair, ou botão direito no ícone da bandeja."), parent=root)
+
+    def sobre():
+        messagebox.showinfo("Sobre o %s" % APP_NAME, (
+            "%s %s\n\nConfigura a iluminação de vários teclados Redragon ao mesmo tempo, com integração "
+            "ao Home Assistant por MQTT.\n\nProtocolo baseado no projeto open source rgb_keyboard "
+            "(dokutan), licença GPL-3.0.\nCódigo: github.com/%s" % (APP_NAME, APP_VERSION, UPDATE_REPO)),
+            parent=root)
+
+    barra_menu = tk.Menu(root)
+    m_arq = tk.Menu(barra_menu, tearoff=0)
+    m_arq.add_command(label="Atualizar lista de teclados", accelerator="F5", command=lambda: montar())
+    m_arq.add_command(label="Aplicar em todos", command=lambda: aplicar_todos())
+    m_arq.add_command(label="Sincronizar efeitos", command=lambda: sincronizar())
+    m_arq.add_separator()
+    m_arq.add_command(label="Esconder na bandeja", command=lambda: fechar_janela())
+    m_arq.add_command(label="Sair", command=lambda: sair())
+    barra_menu.add_cascade(label="Arquivo", menu=m_arq)
+    m_cfg = tk.Menu(barra_menu, tearoff=0)
+    m_cfg.add_command(label="MQTT / Home Assistant...", command=lambda: janela_mqtt())
+    m_cfg.add_command(label="Automações...", command=lambda: janela_automacoes(0))
+    m_cfg.add_command(label="Perfil espelhado...", command=lambda: janela_automacoes(1))
+    m_cfg.add_command(label="Ressincronização automática...", command=lambda: janela_automacoes(2))
+    m_cfg.add_separator()
+    m_cfg.add_checkbutton(label="Iniciar com o Windows", variable=var_inicio, command=alternar_inicio)
+    barra_menu.add_cascade(label="Configurações", menu=m_cfg)
+    m_fer = tk.Menu(barra_menu, tearoff=0)
+    m_fer.add_command(label="Diagnóstico de dispositivos USB", command=lambda: fazer_diagnostico())
+    m_fer.add_separator()
+    m_fer.add_command(label="Abrir pasta de configuração",
+                      command=lambda: abrir_pasta(os.path.dirname(_config_path())))
+    m_fer.add_command(label="Abrir pasta do programa",
+                      command=lambda: abrir_pasta(os.path.dirname(os.path.abspath(
+                          sys.executable if getattr(sys, "frozen", False) else __file__))))
+    barra_menu.add_cascade(label="Ferramentas", menu=m_fer)
+    m_aj = tk.Menu(barra_menu, tearoff=0)
+    m_aj.add_command(label="Verificar atualizações", command=lambda: checar_atualizacao(manual=True))
+    m_aj.add_command(label="Dicas de uso", command=dicas)
+    m_aj.add_separator()
+    m_aj.add_command(label="Sobre o %s" % APP_NAME, command=sobre)
+    barra_menu.add_cascade(label="Ajuda", menu=m_aj)
+    root.config(menu=barra_menu)
+    root.bind("<F5>", lambda _e: montar())
 
     # ------------------------------------------------------------------ bandeja
     icone = {"obj": None}
@@ -2502,6 +2641,11 @@ def gui(iniciar_oculto=False):
                 elif tipo == "falha_atualizacao":
                     atualizando["v"] = False
                     messagebox.showerror(APP_NAME, "Falha ao baixar a atualizacao:\n%s" % ev[1])
+                elif tipo == "inicio":
+                    resultado_inicio(ev[1], ev[2], ev[3])
+                elif tipo == "inicio_estado":
+                    var_inicio.set(ev[1])
+                    atualizar_status()
                 elif tipo == "checar_atualizacao":
                     checar_atualizacao(manual=True)
                 elif tipo == "abrir":
@@ -2525,7 +2669,9 @@ def gui(iniciar_oculto=False):
     if c["ativo"]:
         iniciar_ponte()
     agendar_sync()
-    atualizar_combo_mestre()
+    atualizar_status()
+    ler_inicio()
+    _escrever_log("Dica: feche os apps oficiais da Redragon (inclusive o ícone perto do relógio) antes de usar.")
     espelho.iniciar()
     monitor.iniciar()
     desligamento.iniciar()
@@ -2632,6 +2778,89 @@ def instalar_atualizacao(pasta, origem):
         f.write(script_instalacao(os.getpid(), pasta, origem, destino))
     subprocess.Popen(["cmd.exe", "/c", bat], cwd=pasta, close_fds=True,
                      creationflags=0x08000000 | 0x00000200)  # sem janela, grupo proprio
+
+
+# ---------------------------------------------------------------------------
+# Iniciar com o Windows: tarefa agendada "ao fazer logon"
+# Dispara logo no login, sem esperar a fila da pasta Inicializar. Criar/remover
+# exige administrador (o Windows mostra o pedido de permissao - UAC).
+# ---------------------------------------------------------------------------
+TAREFA_NOME = "RedragonDuo"
+SEM_JANELA = 0x08000000
+
+
+def tarefa_existe():
+    if os.name != "nt":
+        return False
+    import subprocess
+    try:
+        r = subprocess.run(["schtasks", "/Query", "/TN", TAREFA_NOME], capture_output=True,
+                           creationflags=SEM_JANELA, timeout=15)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def _ps_str(texto):
+    """Texto entre aspas simples do PowerShell (aspa simples vira duas)."""
+    return "'%s'" % str(texto).replace("'", "''")
+
+
+def script_tarefa(ativar, exe, usuario):
+    if not ativar:
+        corpo = "Unregister-ScheduledTask -TaskName %s -Confirm:$false" % _ps_str(TAREFA_NOME)
+    else:
+        corpo = "\r\n".join([
+            "$exe = %s" % _ps_str(exe),
+            "$usuario = %s" % _ps_str(usuario),
+            "$acao = New-ScheduledTaskAction -Execute $exe -Argument '--bandeja' -WorkingDirectory (Split-Path $exe)",
+            "$gatilho = New-ScheduledTaskTrigger -AtLogOn -User $usuario",
+            "$config = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) "
+            "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew",
+            "$principal = New-ScheduledTaskPrincipal -UserId $usuario -LogonType Interactive -RunLevel Limited",
+            "Register-ScheduledTask -TaskName %s -Action $acao -Trigger $gatilho -Settings $config "
+            "-Principal $principal -Force | Out-Null" % _ps_str(TAREFA_NOME),
+        ])
+    return "\r\n".join(["$ErrorActionPreference = 'Stop'", "try {", corpo, "exit 0", "} catch {",
+                         "exit 1", "}", ""])
+
+
+def tarefa_configurar(ativar):
+    """Cria ou remove a tarefa com PowerShell elevado. Devolve (ok, mensagem)."""
+    import shutil
+    import subprocess
+    import tempfile
+    exe = os.path.abspath(sys.executable)
+    usuario = "%s\\%s" % (os.environ.get("USERDOMAIN", ""), os.environ.get("USERNAME", ""))
+    pasta = tempfile.mkdtemp(prefix="RedragonDuo_tarefa_")
+    ps1 = os.path.join(pasta, "tarefa.ps1")
+    try:
+        with open(ps1, "w", encoding="utf-8-sig") as f:
+            f.write(script_tarefa(ativar, exe, usuario))
+        comando = ("try { $p = Start-Process -FilePath powershell.exe -Verb RunAs -Wait -PassThru "
+                   "-WindowStyle Hidden -ErrorAction Stop -ArgumentList "
+                   "'-NoProfile','-ExecutionPolicy','Bypass','-File','\"%s\"'; exit $p.ExitCode } "
+                   "catch { exit 1223 }" % ps1)
+        r = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", comando],
+                           capture_output=True, text=True, creationflags=SEM_JANELA, timeout=180)
+        if r.returncode == 1223:
+            return False, "A permissao de administrador foi negada."
+        if r.returncode != 0:
+            return False, (r.stderr or r.stdout or "codigo %d" % r.returncode).strip()[:300]
+        return True, ""
+    finally:
+        shutil.rmtree(pasta, ignore_errors=True)
+
+
+def atalhos_inicializar_antigos():
+    """Atalhos do Redragon Duo na pasta Inicializar (o jeito antigo de iniciar com o Windows)."""
+    pasta = os.path.join(os.environ.get("APPDATA", ""), "Microsoft", "Windows", "Start Menu", "Programs",
+                         "Startup")
+    try:
+        return [os.path.join(pasta, n) for n in os.listdir(pasta)
+                if n.lower().endswith(".lnk") and "redragon" in n.lower()]
+    except OSError:
+        return []
 
 
 # ---------------------------------------------------------------------------
