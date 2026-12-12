@@ -22,7 +22,8 @@ Com o Python 3 instalado no Windows, dê dois cliques em `executar.bat`.
 3. Clique em **Identificar** num painel. O teclado correspondente fica branco por 2 segundos. Dê um nome para ele (por exemplo "Mitra" ou "K585").
 4. Use as setas **◀ ▶** de cada painel para deixar os painéis na mesma ordem da sua mesa (a ordem fica salva).
 5. **Sincronizar**: cada teclado roda o efeito com o próprio relógio, então os dois começam desencontrados. O botão **Sincronizar** reinicia o efeito dos dois no mesmo instante (use a mesma velocidade nos dois). Com o tempo eles se separam de novo; use **Ressincronizar a cada N min** para repetir sozinho. No HA, o dispositivo **Teclados** tem o botão **Sincronizar efeitos**.
-6. Ajuste e clique em **Aplicar** (ou **Aplicar em todos**). A configuração fica gravada no próprio teclado e também em `%APPDATA%\RedragonDuo\config.json`.
+6. **Perfil segue o:** escolha um teclado (por exemplo o K585). O app pergunta a ele, uma vez por segundo, qual perfil está ativo. Quando você aperta o botão de perfil no K585, o outro teclado vai para o mesmo perfil, e a janela e o HA passam a mostrar o que está gravado nesse perfil em cada teclado. Os perfis 1 a 3 são espelhados. O perfil 4 do K585 não tem correspondente no Mitra.
+7. Ajuste e clique em **Aplicar** (ou **Aplicar em todos**). A configuração fica gravada no próprio teclado e também em `%APPDATA%\RedragonDuo\config.json`.
 
 ### Linha de comando
 
@@ -41,14 +42,15 @@ python redragon_duo.py --list   lista os teclados encontrados
 1. Clique em **MQTT / HA...** e preencha servidor, porta, usuário e senha do seu broker (Mosquitto do HA ou outro). Marque **Ativar** e **Salvar e conectar**. Embaixo dos botões aparece "MQTT: conectado".
 2. No HA, cada teclado aparece sozinho (MQTT Discovery) como um **dispositivo** com:
    - uma **luz** (`light`) com liga/desliga, cor RGB, brilho e lista de efeitos;
-   - um **interruptor "Multicolorido"** (arco-íris).
+   - um **interruptor "Multicolorido"** (arco-íris);
+   - um controle **Velocidade** (0 a 3).
 
-   Além disso aparece o dispositivo **Teclados**, com uma luz que controla **todos ao mesmo tempo** (liga/desliga, cor, brilho e efeito) e um interruptor **Multicolorido** que vale para todos. Cada teclado continua usando a própria ordem de cores e o próprio brilho máximo. O estado do grupo fica "ligado" se algum teclado estiver ligado.
+   Além disso aparece o dispositivo **Teclados**, com uma luz que controla **todos ao mesmo tempo** (liga/desliga, cor, brilho e efeito) um interruptor **Multicolorido**, um controle **Velocidade** e uma seleção de **Perfil** (1 a 3) que valem para todos, além do botão **Sincronizar efeitos**. Cada teclado continua usando a própria ordem de cores e o próprio brilho máximo. O estado do grupo fica "ligado" se algum teclado estiver ligado.
 3. A ordem das cores e o brilho máximo de cada teclado também valem para os comandos do HA. O slider de brilho do HA (0–255) vira os níveis 1 até o brilho máximo.
 4. Para o app abrir escondido na bandeja quando o PC ligar, use o botão **Iniciar com o Windows (abrir pasta Inicializar)** e crie um atalho para o `RedragonDuo.exe` com `--bandeja` no fim do Destino. Fechar a janela só esconde o app, e a ponte com o HA continua. Para sair de vez: botão direito no ícone → **Sair**.
 
 Detalhes técnicos:
-- Tópicos: `redragonduo/<id>/set`, `redragonduo/<id>/state`, `redragonduo/<id>/rainbow/set|state`, grupo em `redragonduo/grupo/set|state` e `redragonduo/grupo/rainbow/set|state`, botão de sincronizar em `redragonduo/grupo/sync/press`, disponibilidade em `redragonduo/status` (LWT `offline`).
+- Tópicos: `redragonduo/<id>/set`, `redragonduo/<id>/state`, `redragonduo/<id>/rainbow/set|state`, grupo em `redragonduo/grupo/set|state` e `redragonduo/grupo/rainbow/set|state`, velocidade em `redragonduo/<id>/speed/set|state` e `redragonduo/grupo/speed/set|state`, perfil em `redragonduo/grupo/profile/set|state`, botão de sincronizar em `redragonduo/grupo/sync/press`, disponibilidade em `redragonduo/status` (LWT `offline`).
 - A senha fica criptografada com a DPAPI do Windows, ou seja, só o seu usuário consegue ler.
 - O `<id>` de cada teclado depende da porta USB. Se você trocar o teclado de porta, ele aparece como um dispositivo novo no HA.
 - O Mitra Sinowealth (experimental) não vai para o HA.

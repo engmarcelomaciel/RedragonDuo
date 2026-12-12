@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.4.0"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -475,6 +475,88 @@ def enviar(path, pacotes, log=print):
 
 
 # ---------------------------------------------------------------------------
+# Leitura (SONiX/Evision): perfil ativo e configuracao de cada perfil.
+# Comandos de LEITURA do rgb_keyboard (readers.cpp): 0x03/0x2C devolve o perfil
+# ativo no byte 18; 0x05/0x38 no endereco do perfil devolve efeito (8), brilho (9),
+# velocidade (10), direcao (11), multicolorido (12) e cor (13-15). Nada e gravado.
+# ---------------------------------------------------------------------------
+DATA_LER_PERFIL = [0x04, 0x2F, 0x00, 0x03, 0x2C] + [0x00] * 59
+MODOS_POR_VALOR = {v: k for k, v in MODOS.items()}
+
+
+def pacote_ler_config(profile):
+    pkt = [0x04, 0x00, 0x00, 0x05, 0x38, PROFILE_BASE[profile]] + [0x00] * 58
+    return _checksum(pkt)
+
+
+def _perguntar(path, pkt, timeout_ms=400):
+    """Manda um pacote de leitura e devolve a resposta (64 bytes, byte 0 = 0x04) ou None."""
+    hid = _hid()
+    dev = hid.device()
+    dev.open_path(path)
+    try:
+        for _ in range(20):          # descarta respostas antigas que estejam na fila
+            try:
+                if not dev.read(64, 0):
+                    break
+            except Exception:
+                break
+        dev.write(bytes(pkt))
+        fim = time.time() + timeout_ms / 1000.0
+        while time.time() < fim:
+            r = dev.read(64, 100)
+            if r:
+                r = list(r)
+                if r[0] != 0x04:      # sem o report ID na frente
+                    r = [0x04] + r
+                return r + [0] * (64 - len(r))
+        return None
+    finally:
+        dev.close()
+
+
+def ler_perfil_ativo(path):
+    r = _perguntar(path, list(DATA_LER_PERFIL))
+    if r and 0 <= r[18] <= 3:
+        return r[18] + 1
+    return None
+
+
+def decodificar_config(r, cfg_atual):
+    """Atualiza a config com o que o teclado respondeu para um perfil."""
+    novo = dict(cfg_atual)
+    if r[8] in MODOS_POR_VALOR:
+        modo = MODOS_POR_VALOR[r[8]]
+        if modo == "Desligado":
+            novo["ligado"] = False
+        else:
+            novo["modo"] = modo
+            novo["ligado"] = True
+    bmax = int(novo.get("brilho_max", BRILHO_MAX))
+    if 0 <= r[9] <= BRILHO_MAX:
+        novo["brilho"] = min(r[9], bmax)
+    if 1 <= r[10] <= 4:
+        novo["velocidade"] = 4 - r[10]
+    if r[11] == 0xFF:
+        novo["direcao"] = "Esquerda"
+    novo["arcoiris"] = r[12] == 1
+    ordem = novo.get("ordem_cor", "RGB")
+    ordem = ordem if ordem in ORDENS_COR else "RGB"
+    v = {ordem[i]: r[13 + i] for i in range(3)}
+    novo["cor"] = "#%02x%02x%02x" % (v["R"], v["G"], v["B"])
+    return novo
+
+
+def ler_config_perfil(path, profile):
+    if profile not in PROFILE_BASE:
+        return None
+    r = _perguntar(path, pacote_ler_config(profile))
+    if r and r[8] in MODOS_POR_VALOR:
+        return r
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Configuracao salva
 # ---------------------------------------------------------------------------
 
@@ -568,6 +650,35 @@ class Nucleo:
         with self.trava:
             enviar(teclado["path"], pacotes, self.log)
 
+    def mudar_perfil(self, perfil, origem="perfil", ja_esta=()):
+        """Coloca todos os teclados SONiX/Evision no perfil indicado (1-3) e le a
+        configuracao gravada nesse perfil de cada um, para a janela e o HA."""
+        perfil = int(perfil)
+        if perfil not in PROFILE_BASE:
+            self.log("Perfil %d nao existe nos dois teclados (so 1 a 3) - nao espelhado." % perfil)
+            return False
+        mudados = []
+        with self.trava:
+            for t in [x for x in self.teclados if x["tipo"] == "sonix"]:
+                cfg = self.config(t)
+                try:
+                    if t["chave"] not in ja_esta:
+                        enviar(t["path"], pacotes_perfil_ativo(perfil), lambda *_: None)
+                    novo = dict(cfg)
+                    novo["profile"] = perfil
+                    r = ler_config_perfil(t["path"], perfil)
+                    if r:
+                        novo = decodificar_config(r, novo)
+                    self.salvos[t["chave"]] = novo
+                    mudados.append(t["chave"])
+                except Exception as e:
+                    self.log("  ERRO ao mudar perfil de '%s': %s" % (cfg.get("nome") or t["chave"], e))
+            salvar_config(self.salvos)
+        for ch in mudados:
+            self._avisar(ch, origem)
+        self.log("Perfil %d ativo em %d teclado(s)." % (perfil, len(mudados)))
+        return True
+
     def sincronizar(self):
         """Reinicia o efeito de todos os teclados SONiX/Evision no MESMO instante.
         1) apaga todos (modo Desligado), um por vez;
@@ -629,6 +740,67 @@ class Nucleo:
                 f(chave, origem)
             except Exception as e:
                 self.log("  aviso: %s" % e)
+
+
+class Espelho:
+    """Pergunta ao teclado 'mestre', uma vez por segundo, qual perfil esta ativo.
+    Quando muda (ex.: botao de perfil do K585), leva os outros para o mesmo perfil."""
+
+    def __init__(self, nucleo, log=print):
+        self.n = nucleo
+        self.log = log
+        self.ultimo = None
+        self.falhas = 0
+        self._parar = threading.Event()
+        self._fio = threading.Thread(target=self._laco, daemon=True)
+
+    def iniciar(self):
+        self._fio.start()
+
+    def parar(self):
+        self._parar.set()
+
+    def reiniciar(self):
+        self.ultimo = None
+        self.falhas = 0
+
+    def mestre(self):
+        return self.n.salvos.get("_perfil_mestre", "")
+
+    def _laco(self):
+        while not self._parar.wait(1.0):
+            try:
+                self.verificar()
+            except Exception as e:
+                self.falhas += 1
+                if self.falhas == 5:
+                    self.log("Espelho de perfil: erro ao ler o teclado (%s)" % e)
+
+    def verificar(self):
+        ch = self.mestre()
+        if not ch:
+            self.ultimo = None
+            return
+        t = self.n.teclado(ch)
+        if not t or t["tipo"] != "sonix":
+            return
+        with self.n.trava:
+            p = ler_perfil_ativo(t["path"])
+        if p is None:
+            self.falhas += 1
+            if self.falhas == 5:
+                self.log("Espelho de perfil: o teclado nao respondeu a leitura do perfil.")
+            return
+        self.falhas = 0
+        if p == self.ultimo:
+            return
+        self.ultimo = p
+        nome = self.n.config(t).get("nome") or "mestre"
+        if p not in PROFILE_BASE:
+            self.log("Perfil %d no '%s': o outro teclado so tem 3 perfis - nao espelhado." % (p, nome))
+            return
+        self.log("Perfil %d no '%s' -> espelhando nos outros." % (p, nome))
+        self.n.mudar_perfil(p, origem="perfil", ja_esta={ch})
 
 
 # ---------------------------------------------------------------------------
@@ -812,6 +984,27 @@ class Ponte:
     def t_grupo_sync_cmd(self):
         return "%s/grupo/sync/press" % self._base()
 
+    def t_veloc(self, tid, sufixo):
+        return "%s/%s/speed/%s" % (self._base(), tid, sufixo)
+
+    def t_grupo_perfil(self, sufixo):
+        return "%s/grupo/profile/%s" % (self._base(), sufixo)
+
+    def _entidade_velocidade(self, tid, unico, disp, disponib):
+        return {
+            "name": "Velocidade",
+            "unique_id": unico,
+            "command_topic": self.t_veloc(tid, "set"),
+            "state_topic": self.t_veloc(tid, "state"),
+            "min": VELOC_MIN,
+            "max": VELOC_MAX,
+            "step": 1,
+            "mode": "slider",
+            "icon": "mdi:speedometer",
+            "availability": disponib,
+            "device": disp,
+        }
+
     # -- cliente paho --
     def _cliente_paho(self, client_id):
         import paho.mqtt.client as mqtt
@@ -959,7 +1152,24 @@ class Ponte:
                          qos=1, retain=True)
         self.cli.subscribe(self.t_grupo_cmd(), qos=1)
         self.cli.subscribe(self.t_grupo_arco_cmd(), qos=1)
+        self.cli.publish("%s/number/redragonduo_grupo_velocidade/config" % pre,
+                         json.dumps(self._entidade_velocidade("grupo", "redragonduo_grupo_velocidade",
+                                                              disp, luz["availability"])), qos=1, retain=True)
+        perfil = {
+            "name": "Perfil",
+            "unique_id": "redragonduo_grupo_perfil",
+            "command_topic": self.t_grupo_perfil("set"),
+            "state_topic": self.t_grupo_perfil("state"),
+            "options": ["1", "2", "3"],
+            "icon": "mdi:account-switch",
+            "availability": luz["availability"],
+            "device": disp,
+        }
+        self.cli.publish("%s/select/redragonduo_grupo_perfil/config" % pre, json.dumps(perfil),
+                         qos=1, retain=True)
         self.cli.subscribe(self.t_grupo_sync_cmd(), qos=1)
+        self.cli.subscribe(self.t_veloc("grupo", "set"), qos=1)
+        self.cli.subscribe(self.t_grupo_perfil("set"), qos=1)
         self.publicar_estado_grupo()
 
     def estado_grupo(self):
@@ -977,8 +1187,15 @@ class Ponte:
         if not self.cli or not self.conectado:
             return
         self.cli.publish(self.t_grupo_estado(), json.dumps(self.estado_grupo()), qos=1, retain=True)
-        arco = any(self.n.config(t).get("arcoiris") for t in self._teclados_mqtt())
+        tecs = self._teclados_mqtt()
+        arco = any(self.n.config(t).get("arcoiris") for t in tecs)
         self.cli.publish(self.t_grupo_arco_estado(), "ON" if arco else "OFF", qos=1, retain=True)
+        if tecs:
+            mestre = self.n.teclado(self.n.salvos.get("_perfil_mestre", "")) or tecs[0]
+            ref = self.n.config(mestre)
+            self.cli.publish(self.t_veloc("grupo", "state"), str(int(ref.get("velocidade", 1))),
+                             qos=1, retain=True)
+            self.cli.publish(self.t_grupo_perfil("state"), str(int(ref.get("profile", 1))), qos=1, retain=True)
 
     def anunciar(self, t):
         if not self.cli:
@@ -1024,8 +1241,12 @@ class Ponte:
         self.cli.publish("%s/light/redragonduo_%s/config" % (pre, tid), json.dumps(luz), qos=1, retain=True)
         self.cli.publish("%s/switch/redragonduo_%s_arcoiris/config" % (pre, tid), json.dumps(arco),
                          qos=1, retain=True)
+        self.cli.publish("%s/number/redragonduo_%s_velocidade/config" % (pre, tid),
+                         json.dumps(self._entidade_velocidade(tid, "redragonduo_%s_velocidade" % tid,
+                                                              disp, disponib)), qos=1, retain=True)
         self.cli.subscribe(self.t_cmd(tid), qos=1)
         self.cli.subscribe(self.t_arco_cmd(tid), qos=1)
+        self.cli.subscribe(self.t_veloc(tid, "set"), qos=1)
         self.publicar_estado(t)
         if t["chave"] not in self.anunciados:
             self.log("MQTT: '%s' anunciado no HA" % nome)
@@ -1038,6 +1259,7 @@ class Ponte:
         cfg = self.n.config(t)
         self.cli.publish(self.t_estado(tid), json.dumps(estado_ha(cfg)), qos=1, retain=True)
         self.cli.publish(self.t_arco_estado(tid), "ON" if cfg.get("arcoiris") else "OFF", qos=1, retain=True)
+        self.cli.publish(self.t_veloc(tid, "state"), str(int(cfg.get("velocidade", 1))), qos=1, retain=True)
 
     def _mudou(self, chave, origem):
         t = self.n.teclado(chave)
@@ -1062,6 +1284,21 @@ class Ponte:
                 except Exception as e:
                     self.log("  ERRO em '%s': %s" % (self.n.config(t).get("nome") or t["chave"], e))
             return
+        if topico == self.t_veloc("grupo", "set"):
+            v = max(VELOC_MIN, min(VELOC_MAX, int(round(float(payload)))))
+            self.log("HA -> Teclados (todos): velocidade %d" % v)
+            for t in self._teclados_mqtt():
+                novo = dict(self.n.config(t))
+                novo["velocidade"] = v
+                try:
+                    self.n.aplicar(t, novo, origem="mqtt")
+                except Exception as e:
+                    self.log("  ERRO em '%s': %s" % (novo.get("nome") or t["chave"], e))
+            return
+        if topico == self.t_grupo_perfil("set"):
+            self.log("HA -> Teclados (todos): perfil %s" % payload.strip())
+            self.n.mudar_perfil(int(payload.strip()), origem="mqtt")
+            return
         if topico == self.t_grupo_sync_cmd():
             self.log("HA -> Teclados: sincronizar efeitos")
             self.n.sincronizar()
@@ -1084,6 +1321,12 @@ class Ponte:
                 cmd = json.loads(payload)
                 novo = aplicar_comando_ha(self.n.config(t), cmd)
                 self.log("HA -> '%s': %s" % (novo.get("nome") or tid, payload))
+                self.n.aplicar(t, novo, origem="mqtt")
+                return
+            if topico == self.t_veloc(tid, "set"):
+                novo = dict(self.n.config(t))
+                novo["velocidade"] = max(VELOC_MIN, min(VELOC_MAX, int(round(float(payload)))))
+                self.log("HA -> '%s': velocidade %d" % (novo.get("nome") or tid, novo["velocidade"]))
                 self.n.aplicar(t, novo, origem="mqtt")
                 return
             if topico == self.t_arco_cmd(tid):
@@ -1185,6 +1428,7 @@ def gui(iniciar_oculto=False):
     ponte = Ponte(nucleo, log=log)
     ponte.ao_mudar_status = lambda c: fila.put(("status", c))
     nucleo.ouvintes.append(lambda chave, origem: fila.put(("mudou", chave, origem)))
+    espelho = Espelho(nucleo, log=log)
 
     topo = ttk.Frame(root, padding=8)
     topo.pack(fill="x")
@@ -1534,6 +1778,10 @@ def gui(iniciar_oculto=False):
             paineis.append((PainelSino if t["tipo"] == "sino" else Painel)(corpo, t, i))
         if ponte.conectado:
             ponte.anunciar_todos()
+        try:
+            atualizar_combo_mestre()
+        except NameError:
+            pass
 
     def aplicar_todos():
         ok = all(p.aplicar() for p in paineis)
@@ -1685,9 +1933,37 @@ def gui(iniciar_oculto=False):
     ttk.Label(aviso, text="Feche os apps oficiais da Redragon antes de usar.",
               foreground="#a00").pack(side="left")
     ttk.Label(aviso, text="min (0 = nao)").pack(side="right")
+    var_mestre = tk.StringVar()
+    combo_mestre = ttk.Combobox(aviso, textvariable=var_mestre, state="readonly", width=12)
     ttk.Spinbox(aviso, from_=0, to=240, increment=5, width=4, textvariable=var_auto_sync,
                 command=agendar_sync).pack(side="right", padx=2)
     ttk.Label(aviso, text="Ressincronizar a cada").pack(side="right")
+    combo_mestre.pack(side="right", padx=(2, 16))
+    ttk.Label(aviso, text="Perfil segue o:").pack(side="right")
+
+    def nomes_mestre():
+        nomes = {"(ninguem)": ""}
+        for t in nucleo.teclados:
+            if t["tipo"] == "sonix":
+                nomes[nucleo.config(t).get("nome") or t["chave"][-8:]] = t["chave"]
+        return nomes
+
+    def atualizar_combo_mestre():
+        nomes = nomes_mestre()
+        combo_mestre.configure(values=list(nomes))
+        atual = nucleo.salvos.get("_perfil_mestre", "")
+        var_mestre.set(next((n for n, ch in nomes.items() if ch == atual), "(ninguem)"))
+
+    def escolher_mestre(_evento=None):
+        ch = nomes_mestre().get(var_mestre.get(), "")
+        with nucleo.trava:
+            nucleo.salvos["_perfil_mestre"] = ch
+            nucleo.salvar()
+        espelho.reiniciar()
+        _escrever_log("Espelho de perfil: %s" % ("desligado" if not ch else
+                                                  "os outros teclados seguem o perfil do '%s'" % var_mestre.get()))
+
+    combo_mestre.bind("<<ComboboxSelected>>", escolher_mestre)
 
     # ------------------------------------------------------------------ bandeja
     icone = {"obj": None}
@@ -1702,6 +1978,7 @@ def gui(iniciar_oculto=False):
         if saindo["v"]:
             return
         saindo["v"] = True
+        espelho.parar()
         ponte.parar()
         if icone["obj"]:
             try:
@@ -1768,6 +2045,8 @@ def gui(iniciar_oculto=False):
     if c["ativo"]:
         iniciar_ponte()
     agendar_sync()
+    atualizar_combo_mestre()
+    espelho.iniciar()
     root.after(150, processar)
     root.mainloop()
 
