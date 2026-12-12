@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.4.0"
+APP_VERSION = "2.4.1"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -497,7 +497,8 @@ def _perguntar(path, pkt, timeout_ms=400):
     try:
         for _ in range(20):          # descarta respostas antigas que estejam na fila
             try:
-                if not dev.read(64, 0):
+                # ATENCAO: no hidapi, timeout 0 = esperar PARA SEMPRE. Usar sempre > 0.
+                if not dev.read(64, 5):
                     break
             except Exception:
                 break
@@ -2049,6 +2050,47 @@ def gui(iniciar_oculto=False):
     espelho.iniciar()
     root.after(150, processar)
     root.mainloop()
+
+
+# ---------------------------------------------------------------------------
+# Modo linha de comando
+# ---------------------------------------------------------------------------
+
+
+def cli_list():
+    teclados = listar_teclados()
+    if not teclados:
+        print("Nenhum teclado compativel encontrado.")
+        return 1
+    salvos = carregar_config()
+    for i, t in enumerate(teclados, 1):
+        nome = salvos.get(t["chave"], {}).get("nome") or "(sem nome)"
+        print("%d. %s  [%04X:%04X] %s  usage_page=%04X  produto='%s'\n   %s"
+              % (i, nome, t["vid"], t["pid"], t["tipo"], t["usage_page"], t["produto"], t["chave"]))
+    return 0
+
+
+def cli_apply():
+    """Aplica a configuracao salva em todos os teclados encontrados e sai."""
+    salvos = carregar_config()
+    rc = 0
+    for t in listar_teclados():
+        if t["chave"] not in salvos:
+            continue
+        cfg = cfg_teclado(salvos, t)
+        print("Aplicando em %s..." % (cfg.get("nome") or t["chave"]))
+        try:
+            if t["tipo"] == "sino":
+                if not cfg.get("escrita_liberada"):
+                    print("  (Sinowealth: escrita nao liberada, pulando)")
+                    continue
+                sino_aplicar(t, cfg)
+            else:
+                enviar(t["path"], pacotes_config(cfg))
+        except Exception as e:
+            print("  ERRO:", e)
+            rc = 1
+    return rc
 
 
 def main(argv):
