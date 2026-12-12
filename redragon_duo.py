@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.4.2"
+APP_VERSION = "2.5.0"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -1788,6 +1788,66 @@ def gui(iniciar_oculto=False):
         ok = all(p.aplicar() for p in paineis)
         _escrever_log("Concluido." if ok else "Concluido com erros.")
 
+    # ------------------------------------------------------------------ atualizacao
+    atualizando = {"v": False}
+
+    def checar_atualizacao(manual=False):
+        if atualizando["v"]:
+            return
+        if manual and not getattr(sys, "frozen", False):
+            messagebox.showinfo(APP_NAME, "A atualizacao automatica so funciona no RedragonDuo.exe.", parent=root)
+            return
+
+        def trabalho():
+            try:
+                fila.put(("atualizacao", verificar_atualizacao(), manual, None))
+            except Exception as e:
+                fila.put(("atualizacao", None, manual, e))
+        threading.Thread(target=trabalho, daemon=True).start()
+
+    def oferecer_atualizacao(info, manual, erro):
+        if erro:
+            if manual:
+                messagebox.showwarning(APP_NAME, "Nao consegui verificar atualizacoes:\n%s" % erro, parent=root)
+            else:
+                _escrever_log("Verificacao de atualizacao falhou: %s" % erro)
+            return
+        if not info:
+            if manual:
+                messagebox.showinfo(APP_NAME, "Voce ja esta na versao mais nova (%s)." % APP_VERSION, parent=root)
+            return
+        _escrever_log("Nova versao disponivel: %s (voce tem %s)." % (info["versao"], APP_VERSION))
+        if not getattr(sys, "frozen", False):
+            return
+        if root.state() == "withdrawn" and not manual:
+            if icone["obj"] is not None:
+                try:
+                    icone["obj"].notify("Versao %s disponivel. Abra o app para atualizar." % info["versao"], APP_NAME)
+                except Exception:
+                    pass
+            return
+        if messagebox.askyesno(APP_NAME, "Versao %s disponivel (voce tem %s).\n\nAtualizar agora? O app vai "
+                                         "fechar, instalar e abrir de novo." % (info["versao"], APP_VERSION),
+                               parent=root):
+            atualizando["v"] = True
+            _escrever_log("Baixando a versao %s..." % info["versao"])
+            ultimo = {"p": -1}
+
+            def progresso(feito, total):
+                if total:
+                    pct = int(feito * 100 / total)
+                    if pct // 10 != ultimo["p"] // 10:
+                        ultimo["p"] = pct
+                        fila.put(("log", "  %d%%" % pct))
+
+            def trabalho():
+                try:
+                    pasta, origem = baixar_atualizacao(info, progresso)
+                    fila.put(("instalar", pasta, origem))
+                except Exception as e:
+                    fila.put(("falha_atualizacao", e))
+            threading.Thread(target=trabalho, daemon=True).start()
+
     def sincronizar():
         try:
             nucleo.sincronizar()
@@ -1929,6 +1989,7 @@ def gui(iniciar_oculto=False):
     ttk.Button(topo, text="Sincronizar", command=sincronizar).pack(side="right", padx=(0, 4))
     ttk.Button(topo, text="Diagnostico", command=fazer_diagnostico).pack(side="right", padx=4)
     ttk.Button(topo, text="MQTT / HA...", command=janela_mqtt).pack(side="right")
+    ttk.Button(topo, text="Atualizacoes", command=lambda: checar_atualizacao(manual=True)).pack(side="right", padx=4)
     aviso = ttk.Frame(root, padding=(8, 0))
     aviso.pack(before=corpo, fill="x")
     ttk.Label(aviso, text="Feche os apps oficiais da Redragon antes de usar.",
@@ -1999,6 +2060,7 @@ def gui(iniciar_oculto=False):
         menu = pystray.Menu(
             pystray.MenuItem("Abrir", lambda i, it: fila.put(("abrir",)), default=True),
             pystray.MenuItem("Aplicar configuracao salva", lambda i, it: fila.put(("aplicar_salvos",))),
+            pystray.MenuItem("Verificar atualizacoes", lambda i, it: fila.put(("checar_atualizacao",))),
             pystray.MenuItem("Sair", lambda i, it: fila.put(("sair",))),
         )
         icone["obj"] = pystray.Icon("RedragonDuo", _icone_bandeja(), APP_NAME, menu)
@@ -2025,6 +2087,22 @@ def gui(iniciar_oculto=False):
                     for p in paineis:
                         if p.t["chave"] == ev[1]:
                             p.carregar(nucleo.config(p.t))
+                elif tipo == "atualizacao":
+                    oferecer_atualizacao(ev[1], ev[2], ev[3])
+                elif tipo == "instalar":
+                    try:
+                        _escrever_log("Download conferido (SHA-256 ok). Instalando e reiniciando...")
+                        instalar_atualizacao(ev[1], ev[2])
+                        sair()
+                        return
+                    except Exception as e:
+                        atualizando["v"] = False
+                        messagebox.showerror(APP_NAME, "Nao consegui instalar a atualizacao:\n%s" % e)
+                elif tipo == "falha_atualizacao":
+                    atualizando["v"] = False
+                    messagebox.showerror(APP_NAME, "Falha ao baixar a atualizacao:\n%s" % ev[1])
+                elif tipo == "checar_atualizacao":
+                    checar_atualizacao(manual=True)
                 elif tipo == "abrir":
                     mostrar()
                 elif tipo == "aplicar_salvos":
@@ -2048,8 +2126,109 @@ def gui(iniciar_oculto=False):
     agendar_sync()
     atualizar_combo_mestre()
     espelho.iniciar()
+    root.after(4000, lambda: checar_atualizacao(manual=False))
     root.after(150, processar)
     root.mainloop()
+
+
+# ---------------------------------------------------------------------------
+# Atualizacao automatica
+# O build do GitHub publica na branch "build" o zip do app e um version.json com
+# a versao e o SHA-256 do zip. O app compara a versao, baixa, confere o SHA-256,
+# fecha e um script troca os arquivos e abre o app de novo.
+# ---------------------------------------------------------------------------
+UPDATE_REPO = "engmarcelomaciel/RedragonDuo"
+URL_VERSAO = "https://raw.githubusercontent.com/%s/build/version.json" % UPDATE_REPO
+URL_ZIP = "https://raw.githubusercontent.com/%s/build/RedragonDuo-windows.zip" % UPDATE_REPO
+
+
+def versao_tupla(v):
+    return tuple(int(x) for x in re.findall(r"\d+", str(v))[:3])
+
+
+def _abrir_url(url, timeout):
+    import urllib.request
+    sep = "&" if "?" in url else "?"
+    req = urllib.request.Request("%s%st=%d" % (url, sep, int(time.time())),
+                                 headers={"User-Agent": "%s/%s" % (APP_NAME.replace(" ", ""), APP_VERSION),
+                                          "Cache-Control": "no-cache"})
+    return urllib.request.urlopen(req, timeout=timeout)
+
+
+def verificar_atualizacao(timeout=8):
+    """Devolve o dict do version.json se houver versao mais nova; senao None."""
+    with _abrir_url(URL_VERSAO, timeout) as r:
+        info = json.loads(r.read().decode("utf-8"))
+    for campo in ("versao", "sha256"):
+        if campo not in info:
+            raise ValueError("version.json sem o campo '%s'" % campo)
+    return info if versao_tupla(info["versao"]) > versao_tupla(APP_VERSION) else None
+
+
+def baixar_atualizacao(info, progresso=None, pasta=None):
+    """Baixa o zip, confere o SHA-256 e extrai numa pasta temporaria.
+    Devolve (pasta_temporaria, pasta_com_os_arquivos_novos)."""
+    import hashlib
+    import tempfile
+    import zipfile
+    pasta = pasta or tempfile.mkdtemp(prefix="RedragonDuo_atualizacao_")
+    arq = os.path.join(pasta, "pacote.zip")
+    h = hashlib.sha256()
+    total = 0
+    with _abrir_url(URL_ZIP, 60) as r, open(arq, "wb") as f:
+        while True:
+            bloco = r.read(256 * 1024)
+            if not bloco:
+                break
+            f.write(bloco)
+            h.update(bloco)
+            total += len(bloco)
+            if progresso:
+                progresso(total, info.get("tamanho"))
+    if h.hexdigest().lower() != str(info["sha256"]).lower():
+        raise RuntimeError("o arquivo baixado nao confere com o SHA-256 publicado. "
+                           "O GitHub pode estar atualizando - tente de novo em alguns minutos.")
+    with zipfile.ZipFile(arq) as z:
+        for nome in z.namelist():
+            partes = nome.replace("\\", "/").split("/")
+            if nome.startswith(("/", "\\")) or ".." in partes or ":" in partes[0]:
+                raise RuntimeError("pacote com caminho invalido: %s" % nome)
+        z.extractall(pasta)
+    origem = os.path.join(pasta, "RedragonDuo")
+    if not os.path.isfile(os.path.join(origem, "RedragonDuo.exe")):
+        raise RuntimeError("o pacote nao contem RedragonDuo\\RedragonDuo.exe")
+    return pasta, origem
+
+
+def script_instalacao(pid, pasta, origem, destino):
+    """Script .bat que espera o app fechar, copia os arquivos novos e abre o app."""
+    return "\r\n".join([
+        "@echo off",
+        "rem Gerado pelo %s para instalar a atualizacao" % APP_NAME,
+        ":espera",
+        'tasklist /FI "PID eq %d" 2>nul | find "%d" >nul' % (pid, pid),
+        "if not errorlevel 1 (",
+        "  ping -n 2 127.0.0.1 >nul",
+        "  goto espera",
+        ")",
+        'robocopy "%s" "%s" /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NP >nul' % (origem, destino),
+        'start "" "%s"' % os.path.join(destino, "RedragonDuo.exe"),
+        'rmdir /s /q "%s" 2>nul' % pasta,
+        "",
+    ])
+
+
+def instalar_atualizacao(pasta, origem):
+    """Dispara o script de instalacao (o app deve fechar logo em seguida)."""
+    import subprocess
+    if not getattr(sys, "frozen", False):
+        raise RuntimeError("a atualizacao automatica so funciona no RedragonDuo.exe")
+    destino = os.path.dirname(os.path.abspath(sys.executable))
+    bat = os.path.join(pasta, "instalar.bat")
+    with open(bat, "w", encoding="mbcs" if os.name == "nt" else "utf-8") as f:
+        f.write(script_instalacao(os.getpid(), pasta, origem, destino))
+    subprocess.Popen(["cmd.exe", "/c", bat], cwd=pasta, close_fds=True,
+                     creationflags=0x08000000 | 0x00000200)  # sem janela, grupo proprio
 
 
 # ---------------------------------------------------------------------------

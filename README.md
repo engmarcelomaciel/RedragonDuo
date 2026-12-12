@@ -11,6 +11,14 @@ O app **não** mexe em remapeamento de teclas nem em macros.
 2. Em **Actions**, o workflow *Build Windows EXE* roda sozinho a cada push (ou pelo botão *Run workflow*).
 3. Quando terminar, baixe o artefato **RedragonDuo-windows**. É uma pasta: extraia tudo num lugar fixo (ex.: `C:\Apps\RedragonDuo`) e rode o `RedragonDuo.exe` de lá.
 
+## Atualização automática
+
+Ao abrir, o app consulta o `version.json` publicado pelo build na branch `build` deste repositório. Se houver versão nova, ele pergunta se você quer atualizar. Também dá para verificar pelo botão **Atualizacoes** ou pelo menu do ícone da bandeja.
+
+Ao aceitar, o app baixa o zip, confere o **SHA-256** publicado pelo build, fecha, troca os arquivos e abre de novo. Como o próprio app faz o download, o Windows não marca o arquivo como "baixado da internet", e o aviso do SmartScreen não aparece. A configuração em `%APPDATA%\RedragonDuo` não é alterada.
+
+Para funcionar, a pasta do app precisa permitir escrita pelo seu usuário. Uma pasta como `C:\Apps\RedragonDuo` serve; `C:\Arquivos de Programas` não.
+
 ## Como rodar sem gerar .exe
 
 Com o Python 3 instalado no Windows, dê dois cliques em `executar.bat`.
