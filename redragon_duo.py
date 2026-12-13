@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.10.0"
+APP_VERSION = "2.11.0"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -199,171 +199,224 @@ LED_ANSI = {
     'Home': 111, 'PgUp': 112, 'Delete': 113, 'End': 114, 'PgDn': 115, 'Num_Minus': 116,
     'Num_Plus': 117,
 }
-# Posicoes (x, y, largura, altura) tiradas do Main.ini dos apps oficiais.
+# Desenho dos teclados: (nome, rotulo, x, y, largura, altura, poligono_ou_None) em pixels.
+# Diti: medido no print do app oficial (inclui G1-G5, M1-M4 e REC). Mitra: ABNT2 completo.
 LAYOUTS_TECLAS = {
     "diti": [
-        ('Esc', 'Esc', 1, 0, 24, 26),
-        ('F1', 'F1', 77, 0, 24, 26),
-        ('F2', 'F2', 111, 0, 24, 26),
-        ('F3', 'F3', 145, 0, 24, 26),
-        ('F4', 'F4', 179, 0, 24, 26),
-        ('Tilde', '`', 1, 39, 30, 26),
-        ('1', '1', 43, 39, 24, 26),
-        ('2', '2', 77, 39, 24, 26),
-        ('3', '3', 110, 39, 24, 26),
-        ('4', '4', 144, 39, 24, 26),
-        ('5', '5', 178, 39, 24, 26),
-        ('6', '6', 212, 39, 26, 26),
-        ('Tab', 'Tab', 1, 72, 42, 26),
-        ('q', 'Q', 51, 72, 24, 26),
-        ('w', 'W', 85, 72, 24, 26),
-        ('e', 'E', 119, 72, 24, 26),
-        ('r', 'R', 153, 72, 24, 26),
-        ('t', 'T', 186, 72, 49, 26),
-        ('p', 'P', 162, 174, 24, 26),
-        ('Caps_Lock', 'Caps', 0, 106, 49, 26),
-        ('a', 'A', 60, 106, 24, 26),
-        ('s', 'S', 94, 106, 24, 26),
-        ('d', 'D', 128, 106, 24, 26),
-        ('f', 'F', 162, 106, 24, 26),
-        ('g', 'G', 196, 106, 40, 26),
-        ('Shift_l', 'Shift', 1, 140, 65, 26),
-        ('z', 'Z', 77, 140, 24, 26),
-        ('x', 'X', 111, 140, 24, 26),
-        ('c', 'C', 145, 140, 24, 26),
-        ('v', 'V', 178, 140, 24, 26),
-        ('b', 'B', 212, 140, 24, 26),
-        ('n', 'N', 127, 173, 24, 26),
-        ('m', 'M', 213, 0, 24, 26),
-        ('Ctrl_l', 'Ctrl', 1, 173, 31, 25),
-        ('Alt_l', 'Alt', 85, 173, 31, 26),
-        ('Space', 'Espaco', 194, 178, 84, 87),
-        ('Fn', 'Fn', 43, 173, 31, 26),
+        ('M1', 'M1', 166, 12, 22, 11, None),
+        ('M2', 'M2', 191, 12, 22, 11, None),
+        ('M3', 'M3', 216, 12, 22, 11, None),
+        ('M4', 'M4', 241, 12, 22, 11, None),
+        ('Rec', 'REC', 272, 12, 21, 11, None),
+        ('Esc', 'Esc', 70, 42, 31, 31, None),
+        ('F1', 'F1', 146, 42, 31, 31, None),
+        ('F2', 'F2', 182, 42, 31, 31, None),
+        ('F3', 'F3', 216, 42, 31, 31, None),
+        ('F4', 'F4', 252, 42, 31, 31, None),
+        ('F5', 'F5', 286, 42, 31, 31, None),
+        ('Tilde', "'", 72, 81, 38, 31, None),
+        ('1', '1', 114, 81, 31, 31, None),
+        ('2', '2', 149, 81, 31, 31, None),
+        ('3', '3', 184, 81, 31, 31, None),
+        ('4', '4', 219, 81, 31, 31, None),
+        ('5', '5', 254, 81, 31, 31, None),
+        ('6', '6', 288, 81, 31, 31, None),
+        ('Tab', 'Tab', 72, 116, 46, 31, None),
+        ('q', 'Q', 124, 116, 31, 31, None),
+        ('w', 'W', 159, 116, 31, 31, None),
+        ('e', 'E', 194, 116, 31, 31, None),
+        ('r', 'R', 229, 116, 31, 31, None),
+        ('t', 'T', 262, 116, 52, 31, None),
+        ('Caps_Lock', 'Caps', 72, 150, 55, 31, None),
+        ('a', 'A', 132, 150, 31, 31, None),
+        ('s', 'S', 168, 150, 31, 31, None),
+        ('d', 'D', 202, 150, 31, 31, None),
+        ('f', 'F', 238, 150, 31, 31, None),
+        ('g', 'G', 270, 150, 44, 31, None),
+        ('Shift_l', 'Shift', 72, 184, 70, 31, None),
+        ('z', 'Z', 146, 184, 31, 31, None),
+        ('x', 'X', 182, 184, 31, 31, None),
+        ('c', 'C', 216, 184, 31, 31, None),
+        ('v', 'V', 252, 184, 31, 31, None),
+        ('b', 'B', 285, 184, 29, 31, None),
+        ('Ctrl_l', 'Ctrl', 72, 218, 31, 31, None),
+        ('Fn', 'Fn', 116, 218, 32, 31, None),
+        ('Alt_l', 'Alt', 159, 218, 32, 31, None),
+        ('n', 'N', 202, 218, 25, 31, None),
+        ('p', 'P', 235, 218, 26, 31, None),
+        ('Space', 'Espaco', 272, 225, 78, 82, [(275, 229), (350, 226), (348, 300), (320, 308), (282, 306), (272, 270)]),
+        ('G1', 'G1', 328, 139, 45, 78, [(329, 141), (370, 140), (372, 200), (368, 216), (331, 218)]),
+        ('G2', 'G2', 18, 52, 38, 42, [(20, 55), (54, 52), (55, 94), (19, 94)]),
+        ('G3', 'G3', 18, 102, 38, 38, [(18, 102), (55, 102), (55, 140), (20, 140)]),
+        ('G4', 'G4', 21, 146, 34, 39, [(22, 146), (55, 146), (55, 185), (24, 185)]),
+        ('G5', 'G5', 26, 188, 29, 48, [(28, 189), (55, 189), (56, 234), (30, 235)]),
     ],
-    "mitra": [
-        ('Esc', 'Esc', 0, 0, 20, 22),
-        ('F1', 'F1', 55, 0, 20, 22),
-        ('F2', 'F2', 82, 0, 20, 22),
-        ('F3', 'F3', 110, 0, 20, 22),
-        ('F4', 'F4', 137, 0, 20, 22),
-        ('F5', 'F5', 178, 0, 20, 22),
-        ('F6', 'F6', 206, 0, 20, 22),
-        ('F7', 'F7', 233, 0, 20, 22),
-        ('F8', 'F8', 260, 0, 20, 22),
-        ('F9', 'F9', 302, 0, 20, 22),
-        ('F10', 'F10', 329, 0, 20, 22),
-        ('F11', 'F11', 357, 0, 20, 22),
-        ('F12', 'F12', 384, 0, 20, 22),
-        ('PrtSc', 'PrtSc', 419, 0, 20, 22),
-        ('ScrLk', 'ScrLk', 446, 0, 20, 22),
-        ('Pause', 'Pause', 473, 0, 20, 22),
-        ('Tilde', '`', 0, 32, 20, 22),
-        ('1', '1', 28, 32, 20, 22),
-        ('2', '2', 55, 32, 20, 22),
-        ('3', '3', 82, 32, 20, 22),
-        ('4', '4', 110, 32, 20, 22),
-        ('5', '5', 137, 32, 20, 22),
-        ('6', '6', 165, 32, 20, 22),
-        ('7', '7', 192, 32, 20, 22),
-        ('8', '8', 220, 32, 20, 22),
-        ('9', '9', 247, 32, 20, 22),
-        ('0', '0', 274, 32, 20, 22),
-        ('Minus', '-', 302, 32, 20, 22),
-        ('Equals', '=', 329, 32, 20, 22),
-        ('Backspace', 'Bksp', 357, 32, 46, 22),
-        ('Insert', 'Ins', 419, 32, 20, 22),
-        ('Home', 'Home', 446, 32, 20, 22),
-        ('PgUp', 'PgUp', 473, 32, 20, 22),
-        ('Tab', 'Tab', 0, 59, 34, 22),
-        ('q', 'Q', 41, 59, 20, 22),
-        ('w', 'W', 69, 59, 20, 22),
-        ('e', 'E', 96, 59, 20, 22),
-        ('r', 'R', 124, 59, 20, 22),
-        ('t', 'T', 151, 59, 20, 22),
-        ('y', 'Y', 178, 59, 20, 22),
-        ('u', 'U', 206, 59, 20, 22),
-        ('i', 'I', 233, 59, 20, 22),
-        ('o', 'O', 261, 59, 20, 22),
-        ('p', 'P', 288, 59, 20, 22),
-        ('Bracket_l', '[', 315, 59, 20, 22),
-        ('Bracket_r', ']', 343, 59, 20, 22),
-        ('Return', 'Enter', 370, 59, 34, 50),
-        ('Delete', 'Del', 418, 59, 20, 22),
-        ('End', 'End', 446, 59, 20, 22),
-        ('PgDn', 'PgDn', 473, 59, 20, 22),
-        ('Caps_Lock', 'Caps', 0, 86, 40, 22),
-        ('a', 'A', 48, 86, 20, 22),
-        ('s', 'S', 76, 86, 20, 22),
-        ('d', 'D', 103, 86, 20, 22),
-        ('f', 'F', 130, 86, 20, 22),
-        ('g', 'G', 158, 86, 20, 22),
-        ('h', 'H', 185, 86, 20, 22),
-        ('j', 'J', 213, 86, 20, 22),
-        ('k', 'K', 240, 86, 20, 22),
-        ('l', 'L', 267, 86, 20, 22),
-        ('Semicolon', ';', 295, 86, 20, 22),
-        ('Apostrophe', "'", 322, 86, 20, 22),
-        ('Backslash', '\\\\', 350, 86, 20, 22),
-        ('Shift_l', 'Shift', 0, 114, 27, 22),
-        ('z', 'Z', 62, 114, 20, 22),
-        ('x', 'X', 89, 114, 20, 22),
-        ('c', 'C', 117, 114, 20, 22),
-        ('v', 'V', 144, 114, 20, 22),
-        ('b', 'B', 171, 114, 20, 22),
-        ('n', 'N', 199, 114, 20, 22),
-        ('m', 'M', 226, 114, 20, 22),
-        ('Comma', ',', 254, 114, 20, 22),
-        ('Period', '.', 281, 114, 20, 22),
-        ('Slash', '/', 336, 114, 20, 22),
-        ('Shift_r', 'Shift', 363, 114, 40, 22),
-        ('Ctrl_l', 'Ctrl', 0, 141, 26, 22),
-        ('Super_l', 'Win', 34, 141, 26, 22),
-        ('Alt_l', 'Alt', 69, 141, 26, 22),
-        ('Space', 'Espaco', 103, 141, 164, 22),
-        ('Alt_r', 'Alt', 274, 141, 26, 22),
-        ('Fn', 'Fn', 308, 141, 26, 22),
-        ('Menu', 'Menu', 343, 141, 26, 22),
-        ('Ctrl_r', 'Ctrl', 377, 141, 26, 22),
-        ('Num_Lock', 'Num', 508, 32, 20, 22),
-        ('Num_Slash', '/', 536, 32, 20, 22),
-        ('Num_Asterisk', '*', 563, 32, 20, 22),
-        ('Num_Minus', '-', 590, 32, 20, 22),
-        ('Num_7', '7', 508, 59, 20, 22),
-        ('Num_8', '8', 536, 59, 20, 22),
-        ('Num_9', '9', 563, 59, 20, 22),
-        ('Num_4', '4', 508, 86, 20, 22),
-        ('Num_5', '5', 536, 86, 20, 22),
-        ('Num_6', '6', 563, 86, 20, 22),
-        ('Num_Plus', '+', 590, 59, 20, 50),
-        ('Num_1', '1', 508, 113, 20, 22),
-        ('Num_2', '2', 536, 113, 20, 22),
-        ('Num_3', '3', 563, 113, 20, 22),
-        ('Num_0', '0', 508, 141, 48, 22),
-        ('Num_Period', '.', 563, 141, 20, 22),
-        ('Num_Return', 'Ent', 590, 114, 20, 50),
-        ('Up', '↑', 446, 114, 20, 22),
-        ('Left', '←', 418, 141, 20, 22),
-        ('Down', '↓', 445, 141, 20, 22),
-        ('Right', '→', 473, 141, 20, 22),
+    "mitra_abnt2": [
+        ('Esc', 'Esc', 0, 0, 31, 31, None),
+        ('F1', 'F1', 68, 0, 31, 31, None),
+        ('F2', 'F2', 102, 0, 31, 31, None),
+        ('F3', 'F3', 136, 0, 31, 31, None),
+        ('F4', 'F4', 170, 0, 31, 31, None),
+        ('F5', 'F5', 221, 0, 31, 31, None),
+        ('F6', 'F6', 255, 0, 31, 31, None),
+        ('F7', 'F7', 289, 0, 31, 31, None),
+        ('F8', 'F8', 323, 0, 31, 31, None),
+        ('F9', 'F9', 374, 0, 31, 31, None),
+        ('F10', 'F10', 408, 0, 31, 31, None),
+        ('F11', 'F11', 442, 0, 31, 31, None),
+        ('F12', 'F12', 476, 0, 31, 31, None),
+        ('PrtSc', 'PrtSc', 518, 0, 31, 31, None),
+        ('ScrLk', 'ScrLk', 552, 0, 31, 31, None),
+        ('Pause', 'Pause', 586, 0, 31, 31, None),
+        ('Apostrophe', "'", 0, 42, 31, 31, None),
+        ('1', '1', 34, 42, 31, 31, None),
+        ('2', '2', 68, 42, 31, 31, None),
+        ('3', '3', 102, 42, 31, 31, None),
+        ('4', '4', 136, 42, 31, 31, None),
+        ('5', '5', 170, 42, 31, 31, None),
+        ('6', '6', 204, 42, 31, 31, None),
+        ('7', '7', 238, 42, 31, 31, None),
+        ('8', '8', 272, 42, 31, 31, None),
+        ('9', '9', 306, 42, 31, 31, None),
+        ('0', '0', 340, 42, 31, 31, None),
+        ('Minus', '-', 374, 42, 31, 31, None),
+        ('Equals', '=', 408, 42, 31, 31, None),
+        ('Backspace', 'Bksp', 442, 42, 65, 31, None),
+        ('Insert', 'Ins', 518, 42, 31, 31, None),
+        ('Home', 'Home', 552, 42, 31, 31, None),
+        ('PgUp', 'PgUp', 586, 42, 31, 31, None),
+        ('Num_Lock', 'Num', 629, 42, 31, 31, None),
+        ('Num_Slash', '/', 663, 42, 31, 31, None),
+        ('Num_Asterisk', '*', 697, 42, 31, 31, None),
+        ('Num_Minus', '-', 731, 42, 31, 31, None),
+        ('Tab', 'Tab', 0, 76, 48, 31, None),
+        ('q', 'Q', 51, 76, 31, 31, None),
+        ('w', 'W', 85, 76, 31, 31, None),
+        ('e', 'E', 119, 76, 31, 31, None),
+        ('r', 'R', 153, 76, 31, 31, None),
+        ('t', 'T', 187, 76, 31, 31, None),
+        ('y', 'Y', 221, 76, 31, 31, None),
+        ('u', 'U', 255, 76, 31, 31, None),
+        ('i', 'I', 289, 76, 31, 31, None),
+        ('o', 'O', 323, 76, 31, 31, None),
+        ('p', 'P', 357, 76, 31, 31, None),
+        ('Acute', '´', 391, 76, 31, 31, None),
+        ('Bracket_l', '[', 425, 76, 31, 31, None),
+        ('Return', 'Enter', 459, 76, 48, 65, [(459, 76), (507, 76), (507, 142), (468, 142), (468, 108), (459, 108)]),
+        ('Delete', 'Del', 518, 76, 31, 31, None),
+        ('End', 'End', 552, 76, 31, 31, None),
+        ('PgDn', 'PgDn', 586, 76, 31, 31, None),
+        ('Num_7', '7', 629, 76, 31, 31, None),
+        ('Num_8', '8', 663, 76, 31, 31, None),
+        ('Num_9', '9', 697, 76, 31, 31, None),
+        ('Num_Plus', '+', 731, 76, 31, 65, None),
+        ('Caps_Lock', 'Caps', 0, 110, 57, 31, None),
+        ('a', 'A', 60, 110, 31, 31, None),
+        ('s', 'S', 94, 110, 31, 31, None),
+        ('d', 'D', 128, 110, 31, 31, None),
+        ('f', 'F', 162, 110, 31, 31, None),
+        ('g', 'G', 196, 110, 31, 31, None),
+        ('h', 'H', 230, 110, 31, 31, None),
+        ('j', 'J', 264, 110, 31, 31, None),
+        ('k', 'K', 298, 110, 31, 31, None),
+        ('l', 'L', 332, 110, 31, 31, None),
+        ('Cc', 'Ç', 366, 110, 31, 31, None),
+        ('Tilde', '~', 400, 110, 31, 31, None),
+        ('Bracket_r', ']', 434, 110, 23, 31, None),
+        ('Num_4', '4', 629, 110, 31, 31, None),
+        ('Num_5', '5', 663, 110, 31, 31, None),
+        ('Num_6', '6', 697, 110, 31, 31, None),
+        ('Shift_l', 'Shift', 0, 144, 39, 31, None),
+        ('Backslash', '\\', 42, 144, 31, 31, None),
+        ('z', 'Z', 76, 144, 31, 31, None),
+        ('x', 'X', 110, 144, 31, 31, None),
+        ('c', 'C', 144, 144, 31, 31, None),
+        ('v', 'V', 178, 144, 31, 31, None),
+        ('b', 'B', 212, 144, 31, 31, None),
+        ('n', 'N', 246, 144, 31, 31, None),
+        ('m', 'M', 280, 144, 31, 31, None),
+        ('Comma', ',', 314, 144, 31, 31, None),
+        ('Period', '.', 348, 144, 31, 31, None),
+        ('Semicolon', ';', 382, 144, 31, 31, None),
+        ('Slash', '/', 416, 144, 31, 31, None),
+        ('Shift_r', 'Shift', 450, 144, 57, 31, None),
+        ('Up', '↑', 552, 144, 31, 31, None),
+        ('Num_1', '1', 629, 144, 31, 31, None),
+        ('Num_2', '2', 663, 144, 31, 31, None),
+        ('Num_3', '3', 697, 144, 31, 31, None),
+        ('Num_Return', 'Ent', 731, 144, 31, 65, None),
+        ('Ctrl_l', 'Ctrl', 0, 178, 39, 31, None),
+        ('Super_l', 'Win', 42, 178, 39, 31, None),
+        ('Alt_l', 'Alt', 85, 178, 39, 31, None),
+        ('Space', 'Espaco', 128, 178, 209, 31, None),
+        ('Alt_r', 'AltGr', 340, 178, 39, 31, None),
+        ('Fn', 'Fn', 382, 178, 39, 31, None),
+        ('Menu', 'Menu', 425, 178, 39, 31, None),
+        ('Ctrl_r', 'Ctrl', 468, 178, 39, 31, None),
+        ('Left', '←', 518, 178, 31, 31, None),
+        ('Down', '↓', 552, 178, 31, 31, None),
+        ('Right', '→', 586, 178, 31, 31, None),
+        ('Num_0', '0', 629, 178, 65, 31, None),
+        ('Num_Period', '.', 697, 178, 31, 31, None),
     ],
 }
-NOMES_LAYOUT = {"diti": "Diti K585 (42 teclas)", "mitra": "Mitra K551 (ANSI, completo)"}
+CORPOS_LAYOUT = {"diti": [[(62, 20), (160, 11), (300, 8), (325, 10), (330, 135), (375, 139), (376, 220), (354, 223), (354, 309), (280, 312), (265, 256), (65, 258), (59, 244), (14, 242), (9, 50), (60, 39)], [(38, 266), (260, 266), (272, 322), (30, 322)]],
+                 "mitra_abnt2": [[(-10, -10), (772, -10), (772, 219), (-10, 219)]]}
+LED_PADRAO = {"diti": {'Esc': 0, 'Tilde': 21, 'Tab': 42, 'Caps_Lock': 63, 'Shift_l': 84, 'Ctrl_l': 105, 'Fn': 110, 'Alt_l': 107, 'Space': 108, 'n': 91, 'p': 52, 'F1': 1, 'F2': 2, 'F3': 3, 'F4': 4, 'F5': 5, '1': 22, '2': 23, '3': 24, '4': 25, '5': 26, '6': 27, 'q': 43, 'w': 44, 'e': 45, 'r': 46, 't': 47, 'a': 64, 's': 65, 'd': 66, 'f': 67, 'g': 68, 'z': 86, 'x': 87, 'c': 88, 'v': 89, 'b': 90},
+              "mitra_abnt2": {'Esc': 0, 'PrtSc': 14, 'ScrLk': 15, 'Pause': 16, 'Apostrophe': 21, 'Minus': 32, 'Equals': 33, 'Backspace': 34, 'Insert': 35, 'Home': 36, 'PgUp': 37, 'Tab': 42, 'Acute': 53, 'Bracket_l': 54, 'Delete': 56, 'End': 57, 'PgDn': 58, 'Caps_Lock': 63, 'Cc': 73, 'Tilde': 74, 'Bracket_r': 75, 'Return': 76, 'Shift_l': 84, 'Backslash': 85, 'Comma': 93, 'Period': 94, 'Semicolon': 95, 'Slash': 96, 'Shift_r': 97, 'Up': 99, 'Ctrl_l': 105, 'Super_l': 106, 'Alt_l': 107, 'Space': 108, 'Alt_r': 109, 'Fn': 110, 'Menu': 111, 'Ctrl_r': 113, 'Left': 119, 'Down': 120, 'Right': 121, 'Num_Lock': 38, 'Num_Slash': 39, 'Num_Asterisk': 40, 'Num_Minus': 41, 'Num_7': 59, 'Num_8': 60, 'Num_9': 61, 'Num_Plus': 62, 'Num_4': 80, 'Num_5': 81, 'Num_6': 82, 'Num_1': 101, 'Num_2': 102, 'Num_3': 103, 'Num_Return': 104, 'Num_0': 122, 'Num_Period': 124, 'F1': 1, 'F2': 2, 'F3': 3, 'F4': 4, 'F5': 5, 'F6': 6, 'F7': 7, 'F8': 8, 'F9': 9, 'F10': 10, 'F11': 11, 'F12': 12, '1': 22, '2': 23, '3': 24, '4': 25, '5': 26, '6': 27, '7': 28, '8': 29, '9': 30, '0': 31, 'q': 43, 'w': 44, 'e': 45, 'r': 46, 't': 47, 'y': 48, 'u': 49, 'i': 50, 'o': 51, 'p': 52, 'a': 64, 's': 65, 'd': 66, 'f': 67, 'g': 68, 'h': 69, 'j': 70, 'k': 71, 'l': 72, 'z': 86, 'x': 87, 'c': 88, 'v': 89, 'b': 90, 'n': 91, 'm': 92}}
+NOMES_LAYOUT = {"diti": "Diti K585", "mitra_abnt2": "Mitra K551 ABNT2"}
+_ALIAS_LAYOUT = {"mitra": "mitra_abnt2"}
+FORMATO_MAPA = "RedragonDuo-mapa-led"
 
 
 def layout_padrao(teclado, cfg):
     nome = ("%s %s" % (cfg.get("nome", ""), teclado.get("produto", ""))).lower()
-    return "diti" if ("585" in nome or "diti" in nome) else "mitra"
+    return "diti" if ("585" in nome or "diti" in nome) else "mitra_abnt2"
 
 
-def mapa_leds(cfg):
-    """nome da tecla -> indice do LED (mapa ANSI + correcoes do teclado)."""
-    m = dict(LED_ANSI)
-    for k, v in (cfg.get("mapa_led") or {}).items():
+def layout_do(teclado, cfg):
+    lay = _ALIAS_LAYOUT.get(cfg.get("layout"), cfg.get("layout")) or layout_padrao(teclado, cfg)
+    return lay if lay in LAYOUTS_TECLAS else layout_padrao(teclado, cfg)
+
+
+def mapa_leds(cfg, layout):
+    """nome da tecla -> indice do LED: o padrao do desenho + o que foi mapeado neste teclado."""
+    m = dict(LED_PADRAO.get(layout, {}))
+    for k, v in ((cfg.get("mapas") or {}).get(layout) or {}).items():
         try:
-            m[k] = int(v)
+            if v is None:
+                m.pop(k, None)
+            else:
+                m[k] = int(v)
         except (TypeError, ValueError):
             pass
     return m
+
+
+def exportar_mapas(itens):
+    """itens: lista de (nome_do_teclado, layout, mapa). Devolve o JSON do arquivo de mapa."""
+    return json.dumps({"formato": FORMATO_MAPA, "app": APP_VERSION,
+                       "teclados": [{"nome": n, "layout": lay, "leds": dict(sorted(m.items(), key=lambda kv: kv[1]))}
+                                    for n, lay, m in itens]}, ensure_ascii=False, indent=2)
+
+
+def ler_arquivo_mapa(texto):
+    """Le o JSON exportado. Devolve lista de (nome, layout, {tecla: led})."""
+    d = json.loads(texto)
+    if d.get("formato") != FORMATO_MAPA:
+        raise ValueError("este arquivo nao e um mapa de LEDs do RedragonDuo")
+    out = []
+    for t in d.get("teclados") or []:
+        lay = _ALIAS_LAYOUT.get(t.get("layout"), t.get("layout"))
+        if lay not in LAYOUTS_TECLAS:
+            continue
+        nomes = {n for n, *_ in LAYOUTS_TECLAS[lay]}
+        leds = {k: int(v) for k, v in (t.get("leds") or {}).items()
+                if k in nomes and v is not None and 0 <= int(v) <= LED_MAX}
+        out.append((t.get("nome") or lay, lay, leds))
+    if not out:
+        raise ValueError("nenhum teclado reconhecido no arquivo")
+    return out
 
 
 def pacote_led(profile, indice, r, g, b):
@@ -815,7 +868,7 @@ def cfg_teclado(salvos, teclado):
     return base
 
 
-CAMPOS_EXTRAS = ("teclas", "mapa_led", "layout")   # guardados mesmo quando quem aplica nao os conhece
+CAMPOS_EXTRAS = ("teclas", "mapa_led", "mapas", "layout")   # guardados mesmo quando quem aplica nao os conhece
 
 
 def _com_extras(cfg, antigo):
@@ -966,8 +1019,8 @@ class Nucleo:
 
     def leds_do_teclado(self, teclado, cores):
         cfg = self.config(teclado)
-        lay = cfg.get("layout") or layout_padrao(teclado, cfg)
-        mapa = mapa_leds(cfg)
+        lay = layout_do(teclado, cfg)
+        mapa = mapa_leds(cfg, lay)
         leds = []
         for nome, *_ in LAYOUTS_TECLAS.get(lay, []):
             if nome in mapa:
@@ -1014,17 +1067,39 @@ class Nucleo:
                    lambda *_: None, espera_ms=100)
 
     def guardar_mapa_led(self, teclado, nome, indice=None, layout=None):
+        """nome -> indice no mapa do desenho atual do teclado (indice None volta ao padrao).
+        layout: troca o desenho do teclado."""
         with self.trava:
             cfg = dict(self.config(teclado))
-            if nome is not None:
-                m = dict(cfg.get("mapa_led") or {})
-                if indice is None or LED_ANSI.get(nome) == indice:
-                    m.pop(nome, None)
-                else:
-                    m[nome] = int(indice)
-                cfg["mapa_led"] = m
             if layout:
                 cfg["layout"] = layout
+            if nome is not None:
+                lay = layout_do(teclado, cfg)
+                mapas = {k: dict(v) for k, v in (cfg.get("mapas") or {}).items()}
+                m = mapas.setdefault(lay, {})
+                if indice is None:
+                    m.pop(nome, None)
+                else:
+                    indice = int(indice)
+                    # um LED so pode ser de uma tecla: quem estava com ele fica sem
+                    for outro, i in list(mapa_leds(cfg, lay).items()):
+                        if i == indice and outro != nome:
+                            m[outro] = None
+                    m[nome] = indice
+                cfg["mapas"] = mapas
+            self.salvos[teclado["chave"]] = cfg
+            salvar_config(self.salvos)
+
+    def definir_mapa(self, teclado, layout, leds):
+        """Troca o mapa inteiro do desenho (importar arquivo): o que nao estiver em leds fica sem LED."""
+        with self.trava:
+            cfg = dict(self.config(teclado))
+            mapas = {k: dict(v) for k, v in (cfg.get("mapas") or {}).items()}
+            m = {n: None for n, *_ in LAYOUTS_TECLAS[layout]}
+            m.update({k: int(v) for k, v in leds.items()})
+            mapas[layout] = m
+            cfg["mapas"] = mapas
+            cfg["layout"] = layout
             self.salvos[teclado["chave"]] = cfg
             salvar_config(self.salvos)
 
@@ -2677,7 +2752,6 @@ def gui(iniciar_oculto=False):
     editor_aberto = {"win": None}
     PALETA = ["#ff0000", "#ff6a00", "#ffd800", "#00ff41", "#00ff00", "#00ffff", "#0050ff", "#0000ff",
               "#8a2be2", "#ff00ff", "#ffffff", "#000000"]
-    ESCALA_LAYOUT = {"diti": 1.0, "mitra": 1.25}
 
     def _texto_contraste(cor):
         r, g, b = _cor_rgb(cor)
@@ -2706,7 +2780,7 @@ def gui(iniciar_oculto=False):
         var_vivo = tk.BooleanVar(value=False)
         var_status = tk.StringVar(value="Clique ou arraste sobre as teclas para pintar. Botao direito pega a cor.")
         est = {"pincel": "#00ff41", "fundo": "#000000", "cores": {}, "itens": {}, "mapear": False,
-               "sel": None, "aceso": {}, "led": tk.IntVar(value=0)}
+               "sel": None, "aceso": {}, "led": tk.IntVar(value=0), "scan": None, "perfil": perfil_ativo}
 
         # ---- trabalhador: tudo que fala com os teclados roda fora da janela, em ordem
         trabalhos = queue.Queue()
@@ -2719,7 +2793,7 @@ def gui(iniciar_oculto=False):
                     return
                 try:
                     r = fn()
-                    if r:
+                    if isinstance(r, str):
                         msgs.put(r)
                 except Exception as e:
                     msgs.put("ERRO: %s" % e)
@@ -2736,6 +2810,15 @@ def gui(iniciar_oculto=False):
                 win.after(150, ler_msgs)
         win.after(150, ler_msgs)
 
+        def nome_de(t):
+            return nucleo.config(t).get("nome") or "teclado"
+
+        def layout_de(t):
+            return layout_do(t, nucleo.config(t))
+
+        def mapa_de(t):
+            return mapa_leds(nucleo.config(t), layout_de(t))
+
         # ---- dados
         def carregar_perfil():
             p = int(var_p.get())
@@ -2744,17 +2827,12 @@ def gui(iniciar_oculto=False):
             amostra_fundo.configure(bg=est["fundo"])
 
         def guardar_rascunho():
-            p = int(var_p.get())
+            p = int(est["perfil"])
             for t in alvos:
                 try:
                     nucleo.guardar_teclas(t, p, est["cores"][t["chave"]])
                 except Exception as e:
                     _escrever_log("  ERRO ao guardar cores: %s" % e)
-
-        def layout_de(t):
-            cfg = nucleo.config(t)
-            lay = cfg.get("layout") or layout_padrao(t, cfg)
-            return lay if lay in LAYOUTS_TECLAS else "mitra"
 
         # ---- topo: perfil e opcoes
         topo_e = ttk.Frame(win, padding=(10, 8, 10, 0))
@@ -2788,87 +2866,102 @@ def gui(iniciar_oculto=False):
         ttk.Button(fer, text="Limpar", command=lambda: limpar()).pack(side="left", padx=(4, 0))
 
         # ---- desenho dos teclados
-        canvas = tk.Canvas(win, bg="#2b2b2b", highlightthickness=0)
+        canvas = tk.Canvas(win, bg="#232323", highlightthickness=0)
         canvas.pack(fill="both", expand=True, padx=10, pady=8)
         rodape_lay = ttk.Frame(win, padding=(10, 0, 10, 0))
         rodape_lay.pack(fill="x")
-        vars_lay = {}
+
+        def contorno(t, nome, mapa, cfg_mapas):
+            sc = est["scan"]
+            if sc and sc["t"] is t and nome in sc["achados"].values():
+                return "#00d000", 3
+            if nome in cfg_mapas and cfg_mapas.get(nome) is not None:
+                return "#ffa000", 2
+            return "#0c0c0c", 2
 
         def desenhar():
             canvas.delete("all")
             est["itens"] = {}
-            x0, alt = 12, 0
+            x0, alt = 14, 0
             for t in alvos:
                 lay = layout_de(t)
-                esc = ESCALA_LAYOUT.get(lay, 1.0)
                 teclas = LAYOUTS_TECLAS[lay]
-                larg = max(x + w for _, _, x, _, w, _ in teclas) * esc
-                altura = max(y + h for _, _, _, y, _, h in teclas) * esc
                 cfg = nucleo.config(t)
-                canvas.create_text(x0, 10, text=cfg.get("nome") or t["chave"], anchor="nw",
-                                   fill="#dddddd", font=("Segoe UI", 10, "bold"))
+                mapa = mapa_leds(cfg, lay)
+                cfg_mapas = (cfg.get("mapas") or {}).get(lay) or {}
+                pts = [pt for poly in CORPOS_LAYOUT.get(lay, []) for pt in poly]
+                larg = max(a for a, _ in pts)
+                altura = max(b for _, b in pts)
+                oy = 40
+                canvas.create_text(x0, 10, text=nome_de(t), anchor="nw", fill="#e0e0e0",
+                                   font=("Segoe UI", 10, "bold"))
+                for poly in CORPOS_LAYOUT.get(lay, []):
+                    canvas.create_polygon(*[v for a, b in poly for v in (x0 + a, oy + b)],
+                                          fill="#3b3b3b", outline="#5a5a5a", width=2)
                 cores = est["cores"][t["chave"]]
-                mapa = mapa_leds(cfg)
-                for nome, rot, x, y, w, h in teclas:
+                for nome, rot, x, y, w, h, poly in teclas:
                     cor = cores["teclas"].get(nome, cores["fundo"])
-                    ax, ay = x0 + x * esc, 34 + y * esc
-                    corrigido = nome in (cfg.get("mapa_led") or {})
-                    ret = canvas.create_rectangle(ax, ay, ax + w * esc, ay + h * esc, fill=cor,
-                                                  outline="#ffa000" if corrigido else "#111111", width=2)
-                    txt = canvas.create_text(ax + w * esc / 2, ay + h * esc / 2, text=rot,
-                                             fill=_texto_contraste(cor), font=("Segoe UI", 8))
+                    borda, larg_b = contorno(t, nome, mapa, cfg_mapas)
+                    if poly:
+                        forma = canvas.create_polygon(*[v for a, b in poly for v in (x0 + a, oy + b)],
+                                                      fill=cor, outline=borda, width=larg_b)
+                        cx = x0 + sum(a for a, _ in poly) / len(poly)
+                        cy = oy + sum(b for _, b in poly) / len(poly)
+                    else:
+                        forma = canvas.create_rectangle(x0 + x, oy + y, x0 + x + w, oy + y + h, fill=cor,
+                                                        outline=borda, width=larg_b)
+                        cx, cy = x0 + x + w / 2, oy + y + h / 2
+                    txt = canvas.create_text(cx, cy, text=rot, fill=_texto_contraste(cor), font=("Segoe UI", 8))
                     if nome not in mapa:
-                        canvas.itemconfigure(ret, stipple="gray50")
-                    est["itens"][ret] = (t, nome, txt)
-                    est["itens"][txt] = (t, nome, ret)
-                x0 += larg + 40
-                alt = max(alt, altura)
+                        canvas.itemconfigure(forma, stipple="gray50")
+                    est["itens"][forma] = (t, nome, txt)
+                    est["itens"][txt] = (t, nome, forma)
+                x0 += larg + 50
+                alt = max(alt, altura + oy)
             try:
-                canvas.configure(width=int(x0), height=int(alt + 50))
+                canvas.configure(width=int(x0), height=int(alt + 14))
             except Exception:
                 pass
             marcar_selecao()
 
-        def item_em(e):
+        def tecla_em(e):
             for it in reversed(canvas.find_overlapping(e.x, e.y, e.x, e.y)):
                 if it in est["itens"]:
-                    return it
+                    t, nome, _ = est["itens"][it]
+                    return t, nome
             return None
 
-        def tecla_em(e):
-            it = item_em(e)
-            if it is None:
-                return None
-            t, nome, _ = est["itens"][it]
-            return t, nome
-
-        def ret_de(t, nome):
+        def forma_de(t, nome):
             for it, (tt, nn, outro) in est["itens"].items():
-                if tt is t and nn == nome and canvas.type(it) == "rectangle":
+                if tt is t and nn == nome and canvas.type(it) in ("rectangle", "polygon"):
                     return it, outro
             return None, None
 
         def redesenhar_tecla(t, nome):
-            ret, txt = ret_de(t, nome)
-            if ret is None:
+            forma, txt = forma_de(t, nome)
+            if forma is None:
                 return
             cores = est["cores"][t["chave"]]
             cor = cores["teclas"].get(nome, cores["fundo"])
-            canvas.itemconfigure(ret, fill=cor)
+            canvas.itemconfigure(forma, fill=cor)
             canvas.itemconfigure(txt, fill=_texto_contraste(cor))
 
         def marcar_selecao():
             canvas.delete("selecao")
-            if est["mapear"] and est["sel"]:
-                ret, _ = ret_de(*est["sel"])
-                if ret is not None:
-                    x1, y1, x2, y2 = canvas.coords(ret)
-                    canvas.create_rectangle(x1 - 3, y1 - 3, x2 + 3, y2 + 3, outline="#ffffff", width=3,
-                                            tags="selecao")
+            if est["mapear"] and est["sel"] and not est["scan"]:
+                forma, _ = forma_de(*est["sel"])
+                if forma is not None:
+                    c = canvas.coords(forma)
+                    xs, ys = c[0::2], c[1::2]
+                    canvas.create_rectangle(min(xs) - 3, min(ys) - 3, max(xs) + 3, max(ys) + 3,
+                                            outline="#ffffff", width=3, tags="selecao")
 
         # ---- pintura
         def clique(e):
             k = tecla_em(e)
+            if k and est["scan"]:
+                achou_na_varredura(*k)
+                return
             if k and est["mapear"]:
                 selecionar_mapa(*k)
                 return
@@ -2885,7 +2978,7 @@ def gui(iniciar_oculto=False):
             cores["teclas"][nome] = est["pincel"]
             redesenhar_tecla(t, nome)
             if var_vivo.get():
-                mapa = mapa_leds(nucleo.config(t))
+                mapa = mapa_de(t)
                 if nome in mapa:
                     p, idx, cor = int(var_p.get()), mapa[nome], est["pincel"]
                     trabalhos.put(lambda: nucleo.pintar_leds(t, p, [(idx, cor)]))
@@ -2957,15 +3050,8 @@ def gui(iniciar_oculto=False):
                 enviar_tudo(ativar=True)
 
         def trocar_perfil():
-            # guarda o que estava no perfil anterior e carrega o novo
-            p_novo = int(var_p.get())
-            for t in alvos:
-                try:
-                    p_ant = est.get("perfil", p_novo)
-                    nucleo.guardar_teclas(t, p_ant, est["cores"][t["chave"]])
-                except Exception:
-                    pass
-            est["perfil"] = p_novo
+            guardar_rascunho()
+            est["perfil"] = int(var_p.get())
             carregar_perfil()
             desenhar()
             if var_vivo.get():
@@ -2973,16 +3059,39 @@ def gui(iniciar_oculto=False):
 
         # ---- mapeamento de LEDs
         mapa_fr = ttk.LabelFrame(win, text="Mapear LEDs", padding=8)
-        var_mapa_txt = tk.StringVar(value="Clique numa tecla da tela.")
-        ttk.Label(mapa_fr, textvariable=var_mapa_txt).pack(side="left")
-        ttk.Label(mapa_fr, text="   LED:").pack(side="left")
-        ttk.Button(mapa_fr, text="−", width=3, command=lambda: passo_led(-1)).pack(side="left", padx=(4, 0))
-        ttk.Spinbox(mapa_fr, from_=0, to=LED_MAX, textvariable=est["led"], width=5,
+        linha1 = ttk.Frame(mapa_fr)
+        linha1.pack(fill="x")
+        ttk.Label(linha1, text="Varredura (recomendado para mapear tudo):").pack(side="left")
+        for t in alvos:
+            ttk.Button(linha1, text="Varrer %s" % nome_de(t),
+                       command=lambda t=t: iniciar_varredura(t)).pack(side="left", padx=(6, 0))
+        ttk.Button(linha1, text="Nenhuma acendeu (Espaco)", command=lambda: varredura_proximo()).pack(side="left", padx=(16, 0))
+        ttk.Button(linha1, text="Voltar (Backspace)", command=lambda: varredura_voltar()).pack(side="left", padx=(4, 0))
+        ttk.Button(linha1, text="Parar varredura", command=lambda: parar_varredura()).pack(side="left", padx=(4, 0))
+        ttk.Button(linha1, text="Terminar", command=lambda: terminar_mapa()).pack(side="right")
+        linha2 = ttk.Frame(mapa_fr)
+        linha2.pack(fill="x", pady=(6, 0))
+        var_mapa_txt = tk.StringVar(value="Ajuste de uma tecla: clique numa tecla da tela.")
+        ttk.Label(linha2, textvariable=var_mapa_txt).pack(side="left")
+        ttk.Label(linha2, text="   LED:").pack(side="left")
+        ttk.Button(linha2, text="−", width=3, command=lambda: passo_led(-1)).pack(side="left", padx=(4, 0))
+        ttk.Spinbox(linha2, from_=0, to=LED_MAX, textvariable=est["led"], width=5,
                     command=lambda: acender(int(est["led"].get()))).pack(side="left", padx=2)
-        ttk.Button(mapa_fr, text="+", width=3, command=lambda: passo_led(+1)).pack(side="left")
-        ttk.Button(mapa_fr, text="Acendeu a tecla certa", command=lambda: confirmar_led()).pack(side="left", padx=(10, 0))
-        ttk.Button(mapa_fr, text="Voltar ao padrao", command=lambda: padrao_led()).pack(side="left", padx=(4, 0))
-        ttk.Button(mapa_fr, text="Terminar", command=lambda: terminar_mapa()).pack(side="right")
+        ttk.Button(linha2, text="+", width=3, command=lambda: passo_led(+1)).pack(side="left")
+        ttk.Button(linha2, text="Acendeu a tecla certa", command=lambda: confirmar_led()).pack(side="left", padx=(10, 0))
+        ttk.Button(linha2, text="Tecla sem LED", command=lambda: sem_led()).pack(side="left", padx=(4, 0))
+
+        def apagar_luzes():
+            for tt, i in list(est["aceso"].values()):
+                p = int(var_p.get())
+                trabalhos.put(lambda tt=tt, i=i: nucleo.pintar_leds(tt, p, [(i, "#000000")]))
+            est["aceso"] = {}
+
+        def acender_led(t, idx, texto=None):
+            apagar_luzes()
+            p = int(var_p.get())
+            est["aceso"] = {t["chave"]: (t, idx)}
+            trabalhos.put(lambda: nucleo.pintar_leds(t, p, [(idx, "#ffffff")]) or texto)
 
         def iniciar_mapa():
             if est["mapear"]:
@@ -2997,33 +3106,107 @@ def gui(iniciar_oculto=False):
                 for t in alvos:
                     nucleo.pintar_leds(t, p, [(i, "#000000") for i in range(LED_MAX + 1)], ligar_modo=True)
                     nucleo.enviar_pacotes(t, pacotes_perfil_ativo(p))
-                return ("Mapeamento: teclados apagados no perfil %d. Clique numa tecla da tela; a tecla "
-                        "fisica correspondente acende em branco." % p)
+                return ("Teclados apagados no perfil %d. Use 'Varrer' para mapear um teclado inteiro, ou "
+                        "clique numa tecla para ajustar so ela." % p)
             msgs.put("Preparando o mapeamento (apagando todos os LEDs)...")
             trabalhos.put(trabalho)
 
+        # varredura: acende LED 0, 1, 2...; a pessoa clica na tecla da tela que acendeu
+        def iniciar_varredura(t):
+            if not est["mapear"]:
+                iniciar_mapa()
+            est["sel"] = None
+            est["scan"] = {"t": t, "i": 0, "achados": {}}
+            desenhar()
+            varredura_mostrar()
+
+        def varredura_mostrar():
+            sc = est["scan"]
+            if not sc:
+                return
+            if sc["i"] > LED_MAX:
+                parar_varredura(fim=True)
+                return
+            acender_led(sc["t"], sc["i"],
+                        "Varredura de %s: LED %d de %d aceso. Clique na tecla da tela que acendeu, ou "
+                        "Espaco se nenhuma acendeu. (%d teclas achadas)"
+                        % (nome_de(sc["t"]), sc["i"], LED_MAX, len(sc["achados"])))
+
+        def achou_na_varredura(t, nome):
+            sc = est["scan"]
+            if t is not sc["t"]:
+                var_status.set("A varredura agora e do %s. Clique numa tecla dele." % nome_de(sc["t"]))
+                return
+            for i, n in list(sc["achados"].items()):
+                if n == nome:
+                    del sc["achados"][i]
+            sc["achados"][sc["i"]] = nome
+            nucleo.guardar_mapa_led(t, nome, sc["i"])
+            sc["i"] += 1
+            desenhar()
+            varredura_mostrar()
+
+        def varredura_proximo():
+            if est["scan"]:
+                est["scan"]["i"] += 1
+                varredura_mostrar()
+
+        def varredura_voltar():
+            sc = est["scan"]
+            if sc and sc["i"] > 0:
+                sc["i"] -= 1
+                nome = sc["achados"].pop(sc["i"], None)
+                if nome:
+                    nucleo.guardar_mapa_led(sc["t"], nome, None)
+                desenhar()
+                varredura_mostrar()
+
+        def parar_varredura(fim=False):
+            sc = est["scan"]
+            if not sc:
+                return
+            est["scan"] = None
+            if fim:
+                # varredura completa: o que nao acendeu em nenhum LED fica marcado como sem LED
+                t = sc["t"]
+                achadas = set(sc["achados"].values())
+                with nucleo.trava:
+                    cfg = nucleo.config(t)
+                    lay = layout_de(t)
+                    mapas = {k: dict(v) for k, v in (cfg.get("mapas") or {}).items()}
+                    m = mapas.setdefault(lay, {})
+                    for nome, *_ in LAYOUTS_TECLAS[lay]:
+                        if nome not in achadas:
+                            m[nome] = None
+                    nucleo.salvos[t["chave"]] = dict(cfg, mapas=mapas)
+                    salvar_config(nucleo.salvos)
+            apagar_luzes()
+            desenhar()
+            var_status.set("Varredura de %s %s: %d teclas mapeadas. Use 'Exportar mapa...' para guardar uma copia."
+                           % (nome_de(sc["t"]), "concluida" if fim else "parada", len(sc["achados"])))
+
+        def tecla_atalho(e, fn):
+            if est["scan"]:
+                fn()
+                return "break"
+        win.bind("<space>", lambda e: tecla_atalho(e, varredura_proximo))
+        win.bind("<BackSpace>", lambda e: tecla_atalho(e, varredura_voltar))
+
+        # ajuste de uma tecla
         def selecionar_mapa(t, nome):
             est["sel"] = (t, nome)
-            mapa = mapa_leds(nucleo.config(t))
-            idx = mapa.get(nome, 0)
+            idx = mapa_de(t).get(nome, 0)
             est["led"].set(idx)
-            var_mapa_txt.set("Tecla %s (%s)" % (nome, nucleo.config(t).get("nome") or "teclado"))
+            var_mapa_txt.set("Tecla %s (%s)" % (nome, nome_de(t)))
             marcar_selecao()
             acender(idx)
 
         def acender(idx):
             if not est["sel"]:
                 return
-            t = est["sel"][0]
             idx = max(0, min(LED_MAX, int(idx)))
             est["led"].set(idx)
-            p = int(var_p.get())
-            for t_ant, i_ant in list(est["aceso"].values()):
-                trabalhos.put((lambda tt=t_ant, i=i_ant: nucleo.pintar_leds(tt, p, [(i, "#000000")])))
-            est["aceso"] = {t["chave"]: (t, idx)}
-            leds = [(idx, "#ffffff")]
-            trabalhos.put(lambda: nucleo.pintar_leds(t, p, leds) or ("LED %d aceso. Se acendeu outra tecla "
-                                                                         "(ou nenhuma), use - / +." % idx))
+            acender_led(est["sel"][0], idx, "LED %d aceso. Se acendeu outra tecla (ou nenhuma), use - / +." % idx)
 
         def passo_led(d):
             acender(int(est["led"].get()) + d)
@@ -3037,22 +3220,68 @@ def gui(iniciar_oculto=False):
             var_status.set("%s = LED %d guardado." % (nome, idx))
             desenhar()
 
-        def padrao_led():
+        def sem_led():
             if not est["sel"]:
                 return
             t, nome = est["sel"]
             nucleo.guardar_mapa_led(t, nome, None)
+            with nucleo.trava:
+                cfg = nucleo.config(t)
+                lay = layout_de(t)
+                mapas = {k: dict(v) for k, v in (cfg.get("mapas") or {}).items()}
+                mapas.setdefault(lay, {})[nome] = None
+                nucleo.salvos[t["chave"]] = dict(cfg, mapas=mapas)
+                salvar_config(nucleo.salvos)
+            var_status.set("%s marcada como sem LED." % nome)
             desenhar()
-            selecionar_mapa(t, nome)
 
         def terminar_mapa():
+            if est["scan"]:
+                parar_varredura()
             est["mapear"] = False
             est["sel"] = None
+            apagar_luzes()
             mapa_fr.pack_forget()
             desenhar()
             enviar_tudo(ativar=True)
 
-        # ---- layout de cada teclado
+        # ---- exportar / importar o mapa
+        def exportar():
+            from tkinter import filedialog
+            caminho = filedialog.asksaveasfilename(parent=win, title="Exportar mapa de LEDs",
+                                                   defaultextension=".json", initialfile="RedragonDuo-mapa-leds.json",
+                                                   filetypes=[("Mapa de LEDs", "*.json")])
+            if not caminho:
+                return
+            itens = [(nome_de(t), layout_de(t), mapa_de(t)) for t in alvos]
+            with open(caminho, "w", encoding="utf-8") as f:
+                f.write(exportar_mapas(itens))
+            var_status.set("Mapa exportado para %s" % caminho)
+
+        def importar():
+            from tkinter import filedialog
+            caminho = filedialog.askopenfilename(parent=win, title="Importar mapa de LEDs",
+                                                 filetypes=[("Mapa de LEDs", "*.json"), ("Todos", "*.*")])
+            if not caminho:
+                return
+            try:
+                with open(caminho, encoding="utf-8") as f:
+                    lidos = ler_arquivo_mapa(f.read())
+            except Exception as e:
+                messagebox.showerror(APP_NAME, "Nao consegui ler o mapa:\n%s" % e, parent=win)
+                return
+            usados, feitos = set(), []
+            for nome, lay, leds in lidos:
+                cand = [t for t in alvos if t["chave"] not in usados and layout_de(t) == lay]
+                cand.sort(key=lambda t: nome_de(t) != nome)      # mesmo nome primeiro
+                if cand:
+                    nucleo.definir_mapa(cand[0], lay, leds)
+                    usados.add(cand[0]["chave"])
+                    feitos.append("%s (%d teclas)" % (nome_de(cand[0]), len(leds)))
+            desenhar()
+            var_status.set("Mapa importado: %s" % (", ".join(feitos) or "nenhum teclado com o mesmo desenho"))
+
+        # ---- desenho de cada teclado
         def mudar_layout(t, var):
             nome = {v: k for k, v in NOMES_LAYOUT.items()}.get(var.get())
             if nome:
@@ -3061,24 +3290,26 @@ def gui(iniciar_oculto=False):
 
         for t in alvos:
             v = tk.StringVar(value=NOMES_LAYOUT[layout_de(t)])
-            vars_lay[t["chave"]] = v
-            ttk.Label(rodape_lay, text="Desenho de %s:" % (nucleo.config(t).get("nome") or "teclado")).pack(side="left")
-            cb = ttk.Combobox(rodape_lay, textvariable=v, values=list(NOMES_LAYOUT.values()), state="readonly", width=26)
+            ttk.Label(rodape_lay, text="Desenho de %s:" % nome_de(t)).pack(side="left")
+            cb = ttk.Combobox(rodape_lay, textvariable=v, values=list(NOMES_LAYOUT.values()), state="readonly", width=20)
             cb.pack(side="left", padx=(4, 16))
             cb.bind("<<ComboboxSelected>>", lambda e, t=t, v=v: mudar_layout(t, v))
 
         # ---- rodape
         rodape = ttk.Frame(win, padding=(10, 6, 10, 10))
         rodape.pack(fill="x")
-        ttk.Label(rodape, textvariable=var_status, foreground="#555").pack(side="left")
+        ttk.Label(rodape, textvariable=var_status, foreground="#555", wraplength=620).pack(side="left")
         ttk.Button(rodape, text="Aplicar nos teclados", style="Acao.TButton",
                    command=lambda: enviar_tudo()).pack(side="right")
         ttk.Button(rodape, text="Fechar", command=lambda: fechar()).pack(side="right", padx=(0, 6))
         ttk.Button(rodape, text="Mapear LEDs...", command=lambda: iniciar_mapa()).pack(side="right", padx=(0, 6))
+        ttk.Button(rodape, text="Importar mapa...", command=lambda: importar()).pack(side="right", padx=(0, 6))
+        ttk.Button(rodape, text="Exportar mapa...", command=lambda: exportar()).pack(side="right", padx=(0, 6))
 
         def fechar():
             guardar_rascunho()
             if est["mapear"]:
+                est["scan"] = None
                 est["mapear"] = False
                 enviar_tudo(ativar=True)
             trabalhos.put(None)
@@ -3086,7 +3317,6 @@ def gui(iniciar_oculto=False):
             win.destroy()
 
         win.protocol("WM_DELETE_WINDOW", fechar)
-        est["perfil"] = perfil_ativo
         carregar_perfil()
         desenhar()
         return win
