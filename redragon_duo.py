@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.11.1"
+APP_VERSION = "2.12.0"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -417,6 +417,224 @@ def ler_arquivo_mapa(texto):
         out.append((t.get("nome") or lay, lay, leds))
     if not out:
         raise ValueError("nenhum teclado reconhecido no arquivo")
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Padroes de cores por tecla. Um padrao e um dicionario:
+#   tipo: solido | grad_h | grad_v | diagonal | radial | linhas | colunas | zonas |
+#         aleatorio | onda | teclas (cores tecla a tecla, para padroes salvos do editor)
+#   cores: lista de cores; zonas: {zona: cor}; destaques: {grupo: cor}; fundo: cor
+# Os gradientes passam de um teclado para o outro (os dois sao tratados como uma mesa so).
+# Paletas: temas conhecidos (Dracula, Nord, Catppuccin, Gruvbox, Tokyo Night, Solarized,
+# Monokai, One Dark) e paletas synthwave/cyberpunk/vaporwave publicadas na internet,
+# usando so os tons claros (os escuros quase apagam o LED).
+# ---------------------------------------------------------------------------
+FORMATO_PADROES = "RedragonDuo-padroes"
+
+GRUPOS_TECLAS = {
+    "fkeys": {"Esc", "PrtSc", "ScrLk", "Pause"} | {"F%d" % i for i in range(1, 13)},
+    "numeros": {"Tilde", "Apostrophe", "Minus", "Equals"} | set("1234567890"),
+    "letras": set("abcdefghijklmnopqrstuvwxyz") | {"Cc", "Acute", "Bracket_l", "Bracket_r", "Tilde_abnt",
+                                                     "Semicolon", "Comma", "Period", "Slash", "Backslash"},
+    "mods": {"Tab", "Caps_Lock", "Shift_l", "Shift_r", "Ctrl_l", "Ctrl_r", "Alt_l", "Alt_r", "Super_l",
+             "Fn", "Menu", "Return", "Backspace", "Space"},
+    "nav": {"Insert", "Home", "PgUp", "Delete", "End", "PgDn"},
+    "setas": {"Up", "Down", "Left", "Right"},
+    "numpad": {"Num_Lock", "Num_Slash", "Num_Asterisk", "Num_Minus", "Num_Plus", "Num_Return",
+               "Num_Period"} | {"Num_%d" % i for i in range(10)},
+    "macro": {"G1", "G2", "G3", "G4", "G5"},
+    "wasd": {"w", "a", "s", "d"},
+    "espaco": {"Space"},
+}
+ORDEM_ZONAS = ["fkeys", "numeros", "letras", "mods", "nav", "setas", "numpad", "macro"]
+NOMES_GRUPOS = {"fkeys": "Esc e F1-F12", "numeros": "Linha dos numeros", "letras": "Letras",
+                "mods": "Modificadores (Shift, Ctrl, Enter...)", "nav": "Ins/Home/PgUp...",
+                "setas": "Setas", "numpad": "Teclado numerico", "macro": "G1-G5 (Diti)",
+                "wasd": "W A S D", "espaco": "Espaco"}
+TIPOS_PADRAO = {"solido": "Cor unica", "grad_h": "Degrade horizontal", "grad_v": "Degrade vertical",
+                "diagonal": "Degrade diagonal", "radial": "Degrade do centro para fora",
+                "linhas": "Uma cor por linha", "colunas": "Faixas verticais", "zonas": "Por zonas",
+                "aleatorio": "Mosaico (sorteado das cores)", "onda": "Ondas"}
+
+
+def _zona_de(nome):
+    for z in ORDEM_ZONAS:
+        if nome in GRUPOS_TECLAS[z]:
+            return z
+    return "letras"
+
+
+def _pp(nome, tipo, cores, **k):
+    d = {"nome": nome, "tipo": tipo, "cores": list(cores), "fundo": k.pop("fundo", "#000000")}
+    d.update(k)
+    return d
+
+
+def _tema(nome, letras, mods, fkeys, numeros, destaque, nav=None, numpad=None):
+    return _pp(nome, "zonas", [letras], zonas={
+        "letras": letras, "mods": mods, "fkeys": fkeys, "numeros": numeros,
+        "nav": nav or mods, "setas": destaque, "numpad": numpad or numeros, "macro": destaque},
+        destaques={"wasd": destaque})
+
+
+PADROES_PRONTOS = [
+    _pp("Matrix", "aleatorio", ["#00ff41", "#00c832", "#008f11", "#39ff14", "#00ff41"]),
+    _pp("Synthwave", "grad_h", ["#ff007c", "#ff9f1c", "#8c1eff", "#00f2ea"]),
+    _pp("Vaporwave", "grad_h", ["#ff71ce", "#01cdfe", "#05ffa1", "#b967ff", "#fffb96"]),
+    _pp("Cyberpunk", "zonas", ["#fcee0a"], zonas={"letras": "#00f0ff", "mods": "#ff003c", "fkeys": "#fcee0a",
+                                                   "numeros": "#fcee0a", "nav": "#ff003c", "setas": "#fcee0a",
+                                                   "numpad": "#00f0ff", "macro": "#ff003c"},
+        destaques={"wasd": "#ff003c"}),
+    _pp("Neon Alley", "grad_v", ["#ff2daa", "#7c4dff", "#00e5ff"]),
+    _pp("Arcade Glitch", "colunas", ["#ff2e63", "#08d9d6", "#f9ed69"]),
+    _pp("Por do sol", "grad_v", ["#ffd200", "#ff7b00", "#ff2a68", "#7b2ff7"]),
+    _pp("Oceano", "grad_h", ["#00ffe0", "#00c6ff", "#0072ff", "#2a00ff"]),
+    _pp("Aurora boreal", "onda", ["#00ff87", "#60efff", "#7b2ff7", "#00ff87"]),
+    _pp("Fogo", "grad_v", ["#ffe600", "#ff8c00", "#ff2a00", "#c00000"]),
+    _pp("Gelo", "grad_h", ["#ffffff", "#a1e9ff", "#3fa9ff", "#0055ff"]),
+    _pp("Arco-iris", "grad_h", ["#ff0000", "#ff8000", "#ffff00", "#00ff00", "#00ffff", "#0000ff", "#8000ff"]),
+    _pp("Arco-iris diagonal", "diagonal", ["#ff0000", "#ffff00", "#00ff00", "#00ffff", "#0000ff", "#ff00ff"]),
+    _pp("Explosao (centro)", "radial", ["#ffffff", "#ffe600", "#ff6a00", "#ff0040", "#8000ff"]),
+    _pp("Lava", "aleatorio", ["#ff2a00", "#ff5500", "#c00000", "#ff8c00"]),
+    _pp("Floresta", "aleatorio", ["#0b8a2c", "#2ecc40", "#7cfc00", "#1f6b2a", "#9acd32"]),
+    _pp("Galaxia", "aleatorio", ["#7b2ff7", "#2a00ff", "#ff00ff", "#00c6ff", "#ffffff"]),
+    _pp("Sakura", "grad_h", ["#ffffff", "#ffb7c5", "#ff69b4", "#ff1493"]),
+    _pp("Brasil", "linhas", ["#00ff40", "#ffdf00", "#0040ff", "#ffdf00", "#00ff40", "#00ff40"]),
+    _pp("Miami", "grad_h", ["#ff2e97", "#ff71ce", "#00d4ff", "#00ffcc"]),
+    _pp("Halloween", "aleatorio", ["#ff7518", "#ff4500", "#8a2be2", "#39ff14"]),
+    _pp("Natal", "colunas", ["#ff0000", "#00c000", "#ffffff"]),
+    _pp("Policia", "grad_h", ["#0000ff", "#0000ff", "#ffffff", "#ff0000", "#ff0000"]),
+    _tema("Dracula", "#bd93f9", "#ff79c6", "#8be9fd", "#50fa7b", "#f1fa8c", numpad="#ffb86c"),
+    _tema("Nord", "#88c0d0", "#5e81ac", "#81a1c1", "#a3be8c", "#ebcb8b", numpad="#b48ead"),
+    _tema("Catppuccin", "#cba6f7", "#f5c2e7", "#89b4fa", "#a6e3a1", "#f9e2af", numpad="#fab387"),
+    _tema("Gruvbox", "#fabd2f", "#fe8019", "#fb4934", "#b8bb26", "#83a598", numpad="#d3869b"),
+    _tema("Tokyo Night", "#7aa2f7", "#bb9af7", "#7dcfff", "#9ece6a", "#e0af68", numpad="#f7768e"),
+    _tema("Solarized", "#268bd2", "#2aa198", "#b58900", "#859900", "#d33682", numpad="#cb4b16"),
+    _tema("Monokai", "#a6e22e", "#f92672", "#66d9ef", "#fd971f", "#ae81ff", numpad="#e6db74"),
+    _tema("One Dark", "#61afef", "#c678dd", "#56b6c2", "#98c379", "#e5c07b", numpad="#e06c75"),
+    _tema("Retro IBM", "#ffe8c0", "#ff8c40", "#ff8c40", "#ffe8c0", "#ff3030"),
+    _pp("Gamer vermelho", "solido", ["#ff0000"], destaques={"wasd": "#ffffff", "setas": "#ffffff", "espaco": "#ffffff"}),
+    _pp("Gamer verde", "solido", ["#00ff40"], destaques={"wasd": "#ff00ff", "setas": "#ff00ff", "macro": "#ff00ff"}),
+    _pp("Gamer azul", "solido", ["#0050ff"], destaques={"wasd": "#00ffff", "fkeys": "#00ffff", "macro": "#00ffff"}),
+    _pp("Branco", "solido", ["#ffffff"]),
+    _pp("Branco quente", "solido", ["#ffb46b"]),
+    _pp("Ouro", "grad_v", ["#fff2a8", "#ffd700", "#ff9f00"]),
+    _pp("Menta", "grad_h", ["#b0ffd8", "#00ffa8", "#00d0a0"]),
+    _pp("Roxo e rosa", "grad_h", ["#8000ff", "#c000ff", "#ff00c8", "#ff0080"]),
+    _pp("Toxico", "onda", ["#39ff14", "#b0ff00", "#00ff80"]),
+    _pp("Dia e noite", "grad_h", ["#ffe600", "#ff8c00", "#7b2ff7", "#0020ff"]),
+]
+
+
+def _mistura(c1, c2, f):
+    a, b = _cor_rgb(c1), _cor_rgb(c2)
+    return "#%02x%02x%02x" % tuple(int(round(x + (y - x) * f)) for x, y in zip(a, b))
+
+
+def _degrade(cores, f):
+    cores = [c for c in cores if c] or ["#ffffff"]
+    if len(cores) == 1:
+        return cores[0]
+    f = max(0.0, min(1.0, f)) * (len(cores) - 1)
+    i = min(int(f), len(cores) - 2)
+    return _mistura(cores[i], cores[i + 1], f - i)
+
+
+def posicoes_teclas(teclados):
+    """teclados: lista de (chave, layout) na ordem da mesa (esquerda -> direita).
+    Devolve [(chave, nome, cx, cy)] em coordenadas de uma mesa so (as mesmas do editor)."""
+    out, x0 = [], 0
+    for chave, lay in teclados:
+        teclas = LAYOUTS_TECLAS.get(lay, [])
+        pts = [pt for poly in CORPOS_LAYOUT.get(lay, []) for pt in poly]
+        for nome, rot, x, y, w, h, poly in teclas:
+            if poly:
+                cx = sum(a for a, _ in poly) / len(poly)
+                cy = sum(b for _, b in poly) / len(poly)
+            else:
+                cx, cy = x + w / 2, y + h / 2
+            out.append((chave, nome, x0 + cx, cy))
+        x0 += (max(a for a, _ in pts) if pts else 0) + 50
+    return out
+
+
+def gerar_padrao(padrao, teclados):
+    """Devolve {chave: {'fundo': cor, 'teclas': {nome: cor}}} para cada teclado."""
+    tipo = padrao.get("tipo", "solido")
+    cores = padrao.get("cores") or ["#ffffff"]
+    fundo = padrao.get("fundo", "#000000")
+    res = {chave: {"fundo": fundo, "teclas": {}} for chave, _ in teclados}
+    if tipo == "teclas":
+        lays = padrao.get("teclas") or {}
+        for chave, lay in teclados:
+            res[chave]["teclas"] = dict(lays.get(lay) or {})
+        return res
+    pos = posicoes_teclas(teclados)
+    if not pos:
+        return res
+    xs = [p[2] for p in pos]
+    ys = [p[3] for p in pos]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    lx, ly = (x1 - x0) or 1, (y1 - y0) or 1
+    cxm, cym = (x0 + x1) / 2, (y0 + y1) / 2
+    rmax = max(((x - cxm) ** 2 + ((y - cym) * 2) ** 2) ** 0.5 for x, y in zip(xs, ys)) or 1
+    import math
+    import zlib
+    for chave, nome, x, y in pos:
+        fx, fy = (x - x0) / lx, (y - y0) / ly
+        if tipo == "solido":
+            cor = cores[0]
+        elif tipo == "grad_h":
+            cor = _degrade(cores, fx)
+        elif tipo == "grad_v":
+            cor = _degrade(cores, fy)
+        elif tipo == "diagonal":
+            cor = _degrade(cores, fx * 0.75 + fy * 0.25)
+        elif tipo == "radial":
+            cor = _degrade(cores, ((x - cxm) ** 2 + ((y - cym) * 2) ** 2) ** 0.5 / rmax)
+        elif tipo == "linhas":
+            cor = cores[min(int(fy * 5.999), 5) % len(cores)]
+        elif tipo == "colunas":
+            cor = cores[int(fx * 17.999) % len(cores)]
+        elif tipo == "onda":
+            cor = _degrade(cores, 0.5 + 0.5 * math.sin(fx * 4 * math.pi + fy * 2.5))
+        elif tipo == "aleatorio":
+            semente = zlib.crc32(("%s|%s|%s" % (padrao.get("nome", ""), chave, nome)).encode())
+            cor = cores[semente % len(cores)]
+        elif tipo == "zonas":
+            cor = (padrao.get("zonas") or {}).get(_zona_de(nome), cores[0])
+        else:
+            cor = cores[0]
+        for grupo, c in (padrao.get("destaques") or {}).items():
+            if c and nome in GRUPOS_TECLAS.get(grupo, ()):
+                cor = c
+        res[chave]["teclas"][nome] = cor
+    return res
+
+
+def exportar_padroes(padroes):
+    return json.dumps({"formato": FORMATO_PADROES, "app": APP_VERSION, "padroes": list(padroes)},
+                      ensure_ascii=False, indent=2)
+
+
+def ler_arquivo_padroes(texto):
+    d = json.loads(texto)
+    if isinstance(d, dict) and d.get("formato") == FORMATO_PADROES:
+        lista = d.get("padroes") or []
+    elif isinstance(d, dict) and d.get("tipo") in TIPOS_PADRAO or (isinstance(d, dict) and d.get("tipo") == "teclas"):
+        lista = [d]
+    else:
+        raise ValueError("este arquivo nao e um padrao de cores do RedragonDuo")
+    out = []
+    for p in lista:
+        if not isinstance(p, dict) or not p.get("nome"):
+            continue
+        if p.get("tipo") not in TIPOS_PADRAO and p.get("tipo") != "teclas":
+            continue
+        out.append(p)
+    if not out:
+        raise ValueError("nenhum padrao valido no arquivo")
     return out
 
 
@@ -889,6 +1107,7 @@ class Nucleo:
         self.salvos = carregar_config()
         self.teclados = []
         self.ouvintes = []   # funcoes(chave, origem)
+        self.ouvintes_padroes = []
 
     def atualizar_lista(self):
         with self.trava:
@@ -908,6 +1127,74 @@ class Nucleo:
     def salvar(self):
         with self.trava:
             salvar_config(self.salvos)
+
+    # ---- padroes de cores ----
+    def padroes_usuario(self):
+        return [dict(p) for p in (self.salvos.get("_padroes") or []) if isinstance(p, dict) and p.get("nome")]
+
+    def todos_padroes(self):
+        """Padroes do usuario primeiro, depois os prontos (nome repetido: vale o do usuario)."""
+        meus = self.padroes_usuario()
+        nomes = {p["nome"] for p in meus}
+        return meus + [dict(p, pronto=True) for p in PADROES_PRONTOS if p["nome"] not in nomes]
+
+    def padrao(self, nome):
+        for p in self.todos_padroes():
+            if p["nome"] == nome:
+                return p
+        return None
+
+    def salvar_padrao(self, padrao):
+        padrao = {k: v for k, v in dict(padrao).items() if k != "pronto"}
+        with self.trava:
+            lista = [p for p in self.padroes_usuario() if p["nome"] != padrao["nome"]]
+            lista.append(padrao)
+            self.salvos["_padroes"] = lista
+            salvar_config(self.salvos)
+        for fn in list(self.ouvintes_padroes):
+            try:
+                fn()
+            except Exception:
+                pass
+
+    def excluir_padrao(self, nome):
+        with self.trava:
+            self.salvos["_padroes"] = [p for p in self.padroes_usuario() if p["nome"] != nome]
+            salvar_config(self.salvos)
+        for fn in list(self.ouvintes_padroes):
+            try:
+                fn()
+            except Exception:
+                pass
+
+    def teclados_na_mesa(self):
+        """Teclados sonix na ordem da mesa (a mesma do painel), com o desenho de cada um."""
+        tecs = [t for t in self.teclados if t["tipo"] == "sonix"]
+        ordem = self.salvos.get("_ordem", [])
+        tecs.sort(key=lambda t: (ordem.index(t["chave"]) if t["chave"] in ordem else 99,
+                                 0 if layout_do(t, self.config(t)) == "diti" else 1))
+        return tecs
+
+    def aplicar_padrao(self, nome, perfil=None, origem="padrao"):
+        """Gera o padrao e grava nos teclados, no perfil ativo (ou no perfil dado)."""
+        p = self.padrao(nome)
+        if not p:
+            raise ValueError("padrao '%s' nao encontrado" % nome)
+        tecs = self.teclados_na_mesa()
+        cores = gerar_padrao(p, [(t["chave"], layout_do(t, self.config(t))) for t in tecs])
+        n = 0
+        for t in tecs:
+            pf = int(perfil or self.config(t).get("profile", 1))
+            n += self.aplicar_teclas(t, pf, cores[t["chave"]], ativar=False, origem=origem)
+        with self.trava:
+            self.salvos["_padrao_atual"] = nome
+            salvar_config(self.salvos)
+        for fn in list(self.ouvintes_padroes):
+            try:
+                fn()
+            except Exception:
+                pass
+        return n
 
     def guardar(self, teclado, cfg, origem="gui"):
         """So salva (sem mexer no teclado) e avisa os ouvintes."""
@@ -1607,6 +1894,7 @@ class Ponte:
         self._parar = threading.Event()
         self._timer = None
         nucleo.ouvintes.append(self._mudou)
+        nucleo.ouvintes_padroes.append(lambda: self.conectado and self.anunciar_padroes())
 
     # -- topicos --
     def _c(self):
@@ -1652,6 +1940,39 @@ class Ponte:
         return "%s/grupo/profile/%s" % (self._base(), sufixo)
 
     CAMPOS_BLOQUEIO = ("ativo", "perfil_bloqueado", "perfil_desbloqueado", "no_desligar")
+
+    def t_padrao(self, sufixo):
+        return "%s/grupo/padrao/%s" % (self._base(), sufixo)
+
+    def anunciar_padroes(self):
+        """Select 'Padrao de cores' no HA com os padroes prontos e os salvos."""
+        if not self.cli:
+            return
+        c = self._c()
+        pre = c["prefixo_discovery"].strip("/") or "homeassistant"
+        nomes = [p["nome"] for p in self.n.todos_padroes()]
+        sel = {
+            "name": "Padrao de cores",
+            "unique_id": "redragonduo_grupo_padrao",
+            "command_topic": self.t_padrao("set"),
+            "state_topic": self.t_padrao("state"),
+            "options": nomes,
+            "icon": "mdi:palette",
+            "availability": [{"topic": self.t_status(), "payload_available": "online",
+                              "payload_not_available": "offline"}],
+            "device": {"identifiers": ["redragonduo_grupo"], "name": "Teclados", "manufacturer": "Redragon",
+                       "model": "Grupo (todos os teclados)", "sw_version": "%s %s" % (APP_NAME, APP_VERSION)},
+        }
+        self.cli.publish("%s/select/redragonduo_grupo_padrao/config" % pre, json.dumps(sel), qos=1, retain=True)
+        self.cli.subscribe(self.t_padrao("set"), qos=1)
+        self.publicar_padrao()
+
+    def publicar_padrao(self):
+        if not self.cli or not self.conectado:
+            return
+        atual = self.n.salvos.get("_padrao_atual", "")
+        if atual and self.n.padrao(atual):
+            self.cli.publish(self.t_padrao("state"), atual, qos=1, retain=True)
 
     def t_bloq(self, campo, sufixo):
         return "%s/grupo/bloqueio/%s/%s" % (self._base(), campo, sufixo)
@@ -1915,6 +2236,7 @@ class Ponte:
         self.cli.publish("%s/binary_sensor/redragonduo_grupo_pc_em_uso/config" % pre, "", qos=1, retain=True)
         self.cli.publish("%s/grupo/pc_em_uso/state" % self._base(), "", qos=1, retain=True)
         self.publicar_pc(getattr(self, "pc_bloqueado", None))
+        self.anunciar_padroes()
         self.publicar_estado_grupo()
 
     def estado_grupo(self):
@@ -2039,6 +2361,12 @@ class Ponte:
                     self.n.aplicar(t, novo, origem="mqtt")
                 except Exception as e:
                     self.log("  ERRO em '%s': %s" % (novo.get("nome") or t["chave"], e))
+            return
+        if topico == self.t_padrao("set"):
+            nome = payload.strip()
+            self.log("HA -> Teclados: padrao de cores '%s'" % nome)
+            n = self.n.aplicar_padrao(nome, origem="mqtt")
+            self.log("  padrao '%s' gravado (%d teclas)" % (nome, n))
             return
         if topico == self.t_grupo_perfil("set"):
             self.log("HA -> Teclados (todos): perfil %s" % payload.strip())
@@ -2865,6 +3193,254 @@ def gui(iniciar_oculto=False):
         ttk.Button(fer, text="Escolher...", command=lambda: escolher_fundo()).pack(side="left")
         ttk.Button(fer, text="Pintar tudo", command=lambda: pintar_tudo()).pack(side="left", padx=(16, 0))
         ttk.Button(fer, text="Limpar", command=lambda: limpar()).pack(side="left", padx=(4, 0))
+
+        # ---- padroes de cores
+        pad = ttk.Frame(win, padding=(10, 8, 10, 0))
+        pad.pack(fill="x")
+        ttk.Label(pad, text="Padrao:").pack(side="left")
+        var_padrao = tk.StringVar()
+        cb_padrao = ttk.Combobox(pad, textvariable=var_padrao, state="readonly", width=30)
+        cb_padrao.pack(side="left", padx=(4, 6))
+
+        def nomes_padroes():
+            lista = []
+            for p in nucleo.todos_padroes():
+                lista.append(("★ " if p.get("pronto") else "✎ ") + p["nome"])
+            return lista
+
+        def nome_selecionado():
+            v = var_padrao.get()
+            return v[2:] if v[:2] in ("★ ", "✎ ") else v
+
+        def recarregar_padroes(selecionar=None):
+            cb_padrao.configure(values=nomes_padroes())
+            if selecionar:
+                for v in nomes_padroes():
+                    if v[2:] == selecionar:
+                        var_padrao.set(v)
+
+        def usar_padrao(nome=None, padrao=None):
+            p = padrao or nucleo.padrao(nome or nome_selecionado())
+            if not p:
+                return
+            tecs = [(t["chave"], layout_de(t)) for t in alvos]
+            gerado = gerar_padrao(p, tecs)
+            for t in alvos:
+                est["cores"][t["chave"]] = gerado[t["chave"]]
+            est["fundo"] = gerado[alvos[0]["chave"]]["fundo"]
+            amostra_fundo.configure(bg=est["fundo"])
+            desenhar()
+            var_status.set("Padrao '%s' no desenho. Clique em 'Aplicar nos teclados' para gravar." % p["nome"]
+                           if not var_vivo.get() else "Padrao '%s' enviado aos teclados." % p["nome"])
+            if var_vivo.get():
+                enviar_tudo(ativar=False)
+
+        cb_padrao.bind("<<ComboboxSelected>>", lambda e: usar_padrao())
+        ttk.Button(pad, text="Personalizar...", command=lambda: personalizar()).pack(side="left")
+        ttk.Button(pad, text="Salvar desenho como padrao...", command=lambda: salvar_desenho()).pack(side="left", padx=(4, 0))
+        ttk.Button(pad, text="Excluir", command=lambda: excluir_padrao()).pack(side="left", padx=(4, 0))
+        ttk.Button(pad, text="Exportar...", command=lambda: exportar_padrao()).pack(side="left", padx=(16, 0))
+        ttk.Button(pad, text="Importar...", command=lambda: importar_padroes()).pack(side="left", padx=(4, 0))
+        ttk.Label(pad, text="★ pronto   ✎ seu (tambem aparecem no HA)", foreground="#777").pack(side="left", padx=(12, 0))
+
+        def pedir_nome(titulo, inicial=""):
+            from tkinter import simpledialog
+            nome = simpledialog.askstring(APP_NAME, titulo, initialvalue=inicial, parent=win)
+            nome = (nome or "").strip()
+            if not nome:
+                return None
+            if nome in {p["nome"] for p in PADROES_PRONTOS}:
+                nome += " (meu)"
+            return nome
+
+        def salvar_desenho():
+            nome = pedir_nome("Nome do padrao (o desenho atual, tecla por tecla):")
+            if not nome:
+                return
+            teclas = {}
+            for t in alvos:
+                c = est["cores"][t["chave"]]
+                lay = layout_de(t)
+                teclas[lay] = {n: c["teclas"].get(n, c["fundo"]) for n, *_ in LAYOUTS_TECLAS[lay]}
+            nucleo.salvar_padrao({"nome": nome, "tipo": "teclas", "fundo": est["fundo"], "teclas": teclas})
+            recarregar_padroes(nome)
+            var_status.set("Padrao '%s' salvo. Ele ja aparece no Home Assistant." % nome)
+
+        def excluir_padrao():
+            p = nucleo.padrao(nome_selecionado())
+            if not p:
+                return
+            if p.get("pronto"):
+                messagebox.showinfo(APP_NAME, "Os padroes prontos (★) nao podem ser excluidos.", parent=win)
+                return
+            if messagebox.askyesno(APP_NAME, "Excluir o padrao '%s'?" % p["nome"], parent=win):
+                nucleo.excluir_padrao(p["nome"])
+                var_padrao.set("")
+                recarregar_padroes()
+
+        def exportar_padrao():
+            from tkinter import filedialog
+            meus = nucleo.padroes_usuario()
+            sel = nucleo.padrao(nome_selecionado())
+            if sel and meus and not messagebox.askyesno(
+                    APP_NAME, "Exportar so o padrao '%s'?\n\nSim: so ele.\nNao: todos os seus padroes (%d)."
+                    % (sel["nome"], len(meus)), parent=win):
+                lista, nome_arq = meus, "RedragonDuo-padroes.json"
+            elif sel:
+                lista, nome_arq = [sel], "RedragonDuo-padrao-%s.json" % re.sub(r"[^\w -]", "", sel["nome"]).strip()
+            elif meus:
+                lista, nome_arq = meus, "RedragonDuo-padroes.json"
+            else:
+                messagebox.showinfo(APP_NAME, "Escolha um padrao na lista para exportar.", parent=win)
+                return
+            caminho = filedialog.asksaveasfilename(parent=win, title="Exportar padrao de cores",
+                                                   defaultextension=".json", initialfile=nome_arq,
+                                                   filetypes=[("Padrao de cores", "*.json")])
+            if not caminho:
+                return
+            with open(caminho, "w", encoding="utf-8") as f:
+                f.write(exportar_padroes([{k: v for k, v in p.items() if k != "pronto"} for p in lista]))
+            var_status.set("%d padrao(oes) exportado(s) para %s" % (len(lista), caminho))
+
+        def importar_padroes():
+            from tkinter import filedialog
+            caminho = filedialog.askopenfilename(parent=win, title="Importar padroes de cores",
+                                                 filetypes=[("Padrao de cores", "*.json"), ("Todos", "*.*")])
+            if not caminho:
+                return
+            try:
+                with open(caminho, encoding="utf-8") as f:
+                    lidos = ler_arquivo_padroes(f.read())
+            except Exception as e:
+                messagebox.showerror(APP_NAME, "Nao consegui ler o arquivo:\n%s" % e, parent=win)
+                return
+            prontos = {p["nome"] for p in PADROES_PRONTOS}
+            ultimo = None
+            for p in lidos:
+                p = dict(p)
+                if p["nome"] in prontos:
+                    p["nome"] += " (meu)"
+                nucleo.salvar_padrao(p)
+                ultimo = p["nome"]
+            recarregar_padroes(ultimo)
+            if ultimo:
+                usar_padrao(ultimo)
+            var_status.set("%d padrao(oes) importado(s)." % len(lidos))
+
+        def personalizar():
+            base = nucleo.padrao(nome_selecionado())
+            if not base or base.get("tipo") == "teclas":
+                base = PADROES_PRONTOS[1]
+            d = tk.Toplevel(win)
+            d.title("Personalizar padrao")
+            d.transient(win)
+            f = ttk.Frame(d, padding=12)
+            f.pack(fill="both", expand=True)
+            v_nome = tk.StringVar(value=base["nome"] + (" (meu)" if base.get("pronto") else ""))
+            v_tipo = tk.StringVar(value=TIPOS_PADRAO.get(base.get("tipo"), TIPOS_PADRAO["grad_h"]))
+            cores = list(base.get("cores") or ["#ffffff"])[:6] + [""] * (6 - min(6, len(base.get("cores") or [])))
+            zonas = dict(base.get("zonas") or {})
+            dest = dict(base.get("destaques") or {})
+            fundo = {"v": base.get("fundo", "#000000")}
+            ttk.Label(f, text="Nome:").grid(row=0, column=0, sticky="w")
+            ttk.Entry(f, textvariable=v_nome, width=30).grid(row=0, column=1, columnspan=6, sticky="we", pady=2)
+            ttk.Label(f, text="Tipo:").grid(row=1, column=0, sticky="w")
+            ttk.Combobox(f, textvariable=v_tipo, values=list(TIPOS_PADRAO.values()), state="readonly",
+                         width=28).grid(row=1, column=1, columnspan=6, sticky="we", pady=2)
+            ttk.Label(f, text="Cores (botao direito tira):").grid(row=2, column=0, sticky="w", pady=(6, 0))
+            amostras = []
+
+            def pintar_amostra(lbl, cor):
+                lbl.configure(bg=cor or "#d9d9d9", text="" if cor else "+")
+
+            def escolher(lista, i, lbl):
+                c = colorchooser.askcolor(color=lista[i] or "#ffffff", parent=d)
+                if c and c[1]:
+                    lista[i] = c[1]
+                    pintar_amostra(lbl, c[1])
+                    previa()
+
+            def tirar(lista, i, lbl):
+                lista[i] = ""
+                pintar_amostra(lbl, "")
+                previa()
+            for i in range(6):
+                q = tk.Label(f, width=4, relief="raised", cursor="hand2")
+                q.grid(row=2, column=1 + i, padx=1, pady=(6, 0))
+                pintar_amostra(q, cores[i])
+                q.bind("<Button-1>", lambda e, i=i, q=q: escolher(cores, i, q))
+                q.bind("<Button-3>", lambda e, i=i, q=q: tirar(cores, i, q))
+                amostras.append(q)
+            ttk.Label(f, text="Zonas (tipo 'Por zonas'):").grid(row=3, column=0, sticky="nw", pady=(8, 0))
+            zf = ttk.Frame(f)
+            zf.grid(row=3, column=1, columnspan=6, sticky="w", pady=(8, 0))
+            zl = list(ORDEM_ZONAS)
+            zc = [zonas.get(z, "") for z in zl]
+            for i, z in enumerate(zl):
+                ttk.Label(zf, text=NOMES_GRUPOS[z]).grid(row=i // 2, column=(i % 2) * 2, sticky="w", padx=(0, 4))
+                q = tk.Label(zf, width=4, relief="raised", cursor="hand2")
+                q.grid(row=i // 2, column=(i % 2) * 2 + 1, sticky="w", padx=(0, 14), pady=1)
+                pintar_amostra(q, zc[i])
+                q.bind("<Button-1>", lambda e, i=i, q=q: escolher(zc, i, q))
+                q.bind("<Button-3>", lambda e, i=i, q=q: tirar(zc, i, q))
+            ttk.Label(f, text="Destaques (qualquer tipo):").grid(row=4, column=0, sticky="nw", pady=(8, 0))
+            df = ttk.Frame(f)
+            df.grid(row=4, column=1, columnspan=6, sticky="w", pady=(8, 0))
+            dl = ["wasd", "setas", "fkeys", "espaco", "macro", "numpad"]
+            dc = [dest.get(g, "") for g in dl]
+            for i, g in enumerate(dl):
+                ttk.Label(df, text=NOMES_GRUPOS[g]).grid(row=i // 2, column=(i % 2) * 2, sticky="w", padx=(0, 4))
+                q = tk.Label(df, width=4, relief="raised", cursor="hand2")
+                q.grid(row=i // 2, column=(i % 2) * 2 + 1, sticky="w", padx=(0, 14), pady=1)
+                pintar_amostra(q, dc[i])
+                q.bind("<Button-1>", lambda e, i=i, q=q: escolher(dc, i, q))
+                q.bind("<Button-3>", lambda e, i=i, q=q: tirar(dc, i, q))
+            ttk.Label(f, text="Fundo:").grid(row=5, column=0, sticky="w", pady=(8, 0))
+            qf = tk.Label(f, width=4, relief="raised", cursor="hand2", bg=fundo["v"])
+            qf.grid(row=5, column=1, sticky="w", pady=(8, 0))
+
+            def escolher_fundo_p(e=None):
+                c = colorchooser.askcolor(color=fundo["v"], parent=d)
+                if c and c[1]:
+                    fundo["v"] = c[1]
+                    qf.configure(bg=c[1])
+                    previa()
+            qf.bind("<Button-1>", escolher_fundo_p)
+
+            def montar():
+                tipo = {v: k for k, v in TIPOS_PADRAO.items()}.get(v_tipo.get(), "grad_h")
+                p = {"nome": v_nome.get().strip() or "Meu padrao", "tipo": tipo,
+                     "cores": [c for c in cores if c] or ["#ffffff"], "fundo": fundo["v"]}
+                z = {zl[i]: c for i, c in enumerate(zc) if c}
+                if z:
+                    p["zonas"] = z
+                ds = {dl[i]: c for i, c in enumerate(dc) if c}
+                if ds:
+                    p["destaques"] = ds
+                return p
+
+            def previa(*_):
+                usar_padrao(padrao=montar())
+            v_tipo.trace_add("write", previa)
+
+            def salvar():
+                p = montar()
+                if p["nome"] in {x["nome"] for x in PADROES_PRONTOS}:
+                    p["nome"] += " (meu)"
+                nucleo.salvar_padrao(p)
+                recarregar_padroes(p["nome"])
+                usar_padrao(p["nome"])
+                var_status.set("Padrao '%s' salvo. Ele ja aparece no Home Assistant." % p["nome"])
+                d.destroy()
+            bf = ttk.Frame(f)
+            bf.grid(row=6, column=0, columnspan=7, sticky="e", pady=(12, 0))
+            ttk.Button(bf, text="Ver no desenho", command=previa).pack(side="left")
+            ttk.Button(bf, text="Cancelar", command=d.destroy).pack(side="left", padx=6)
+            ttk.Button(bf, text="Salvar padrao", style="Acao.TButton", command=salvar).pack(side="left")
+            previa()
+            return d
+
+        recarregar_padroes(nucleo.salvos.get("_padrao_atual"))
 
         # ---- desenho dos teclados
         canvas = tk.Canvas(win, bg="#232323", highlightthickness=0)
