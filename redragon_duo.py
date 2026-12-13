@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.9.3"
+APP_VERSION = "2.9.4"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -697,6 +697,33 @@ class Nucleo:
         for ch in lidos:
             self._avisar(ch, origem)
         return len(lidos)
+
+    def ler_perfil(self, teclado, perfil):
+        """Le do teclado o que esta gravado no perfil (sem ativar, sem salvar nada)."""
+        perfil = int(perfil)
+        with self.trava:
+            base = dict(self.config(teclado))
+            base["profile"] = perfil
+            r = ler_config_perfil(teclado["path"], perfil)
+        return decodificar_config(r, base) if r else None
+
+    def gravar_perfil(self, teclado, cfg, origem="gui"):
+        """Grava cfg no perfil cfg['profile']. Se for o perfil ativo (ou 'ativar' marcado), e um
+        aplicar normal. Se nao, grava so no teclado, sem ativar: a config salva continua sendo
+        a do perfil ativo (so nome, ordem das cores e brilho max., que sao do teclado, sao salvos)."""
+        ativo = int(self.config(teclado).get("profile", 1))
+        p = int(cfg.get("profile", 1))
+        if teclado["tipo"] != "sonix" or p == ativo or cfg.get("ativar_perfil"):
+            return self.aplicar(teclado, cfg, origem=origem)
+        with self.trava:
+            enviar(teclado["path"], pacotes_config(dict(cfg, ativar_perfil=False)), self.log)
+            atual = self.salvos.setdefault(teclado["chave"], dict(self.config(teclado)))
+            for campo in ("nome", "ordem_cor", "brilho_max"):
+                atual[campo] = cfg.get(campo, atual.get(campo))
+            salvar_config(self.salvos)
+        self.log("  perfil %d gravado (o teclado continua no perfil %d)" % (p, ativo))
+        self._avisar(teclado["chave"], origem)
+        return True
 
     def mudar_perfil(self, perfil, origem="perfil", ja_esta=()):
         """Coloca todos os teclados SONiX/Evision no perfil indicado (1-3) e le a
@@ -1920,9 +1947,17 @@ def gui(iniciar_oculto=False):
                          width=10).grid(row=r, column=1, sticky="w")
             r += 1
             ttk.Label(f, text="Perfil:").grid(row=r, column=0, sticky="w")
-            ttk.Spinbox(f, from_=1, to=3, textvariable=self.var_perfil, width=4, state="readonly").grid(
-                row=r, column=1, sticky="w")
-            ttk.Checkbutton(f, text="Ativar perfil", variable=self.var_ativar).grid(row=r, column=2, sticky="w")
+            pf = ttk.Frame(f)
+            pf.grid(row=r, column=1, sticky="w")
+            for n in (1, 2, 3):
+                ttk.Radiobutton(pf, text=str(n), value=n, variable=self.var_perfil, width=3,
+                                style="Toolbutton", command=self.ver_perfil).pack(side="left", padx=(0, 2))
+            ttk.Checkbutton(f, text="Ativar ao aplicar", variable=self.var_ativar,
+                            command=lambda: self.atualizar_mostrando()).grid(row=r, column=2, sticky="w")
+            r += 1
+            self.var_mostrando = tk.StringVar()
+            self.lbl_mostrando = ttk.Label(f, textvariable=self.var_mostrando, foreground="#666")
+            self.lbl_mostrando.grid(row=r, column=0, columnspan=3, sticky="w")
             r += 1
             af = ttk.Frame(f)
             af.grid(row=r, column=0, columnspan=3, sticky="we", pady=(6, 0))
@@ -1951,11 +1986,39 @@ def gui(iniciar_oculto=False):
             self.var_dir.set(cfg["direcao"] if cfg["direcao"] in DIRECOES else "Padrao")
             self.var_perfil.set(cfg["profile"])
             self.var_ativar.set(cfg["ativar_perfil"])
+            self.atualizar_mostrando()
             self.var_ordem.set(cfg["ordem_cor"] if cfg["ordem_cor"] in ORDENS_COR else "RGB")
             self.var_bmax.set(max(1, min(BRILHO_MAX, int(cfg["brilho_max"]))))
             self.var_ligado.set(bool(cfg.get("ligado", True)))
             self.mudar_bmax()
             self.var_brilho.set(min(int(cfg["brilho"]), int(self.var_bmax.get())))
+
+        def atualizar_mostrando(self):
+            ativo = int(nucleo.config(self.t).get("profile", 1))
+            p = int(self.var_perfil.get())
+            if p == ativo:
+                self.var_mostrando.set("Mostrando o perfil %d (ativo no teclado)" % p)
+                self.lbl_mostrando.configure(foreground="#080")
+            else:
+                acao = ("Aplicar grava e ativa o %d." % p) if self.var_ativar.get() else \
+                    ("Aplicar grava no %d sem trocar." % p)
+                self.var_mostrando.set("Mostrando o perfil %d - o teclado esta no %d. %s" % (p, ativo, acao))
+                self.lbl_mostrando.configure(foreground="#b60")
+
+        def ver_perfil(self):
+            """Mostra o que esta gravado no perfil escolhido, sem ativar."""
+            p = int(self.var_perfil.get())
+            try:
+                cfg = nucleo.ler_perfil(self.t, p)
+            except Exception as e:
+                _escrever_log("  ERRO ao ler o perfil %d de '%s': %s" % (p, self.var_nome.get(), e))
+                cfg = None
+            if cfg:
+                cfg["ativar_perfil"] = bool(self.var_ativar.get())
+                cfg["nome"] = self.var_nome.get().strip() or cfg["nome"]
+                self.carregar(cfg)
+            else:
+                self.atualizar_mostrando()
 
         def mudar_bmax(self):
             m = int(self.var_bmax.get())
@@ -1989,7 +2052,11 @@ def gui(iniciar_oculto=False):
             cfg = self.config()
             _escrever_log("Aplicando em '%s'..." % (cfg["nome"] or self.t["chave"]))
             try:
-                nucleo.aplicar(self.t, cfg, origem="gui", salvar=salvar)
+                if salvar:
+                    nucleo.gravar_perfil(self.t, cfg, origem="gui")
+                else:
+                    nucleo.aplicar(self.t, cfg, origem="gui", salvar=False)
+                self.atualizar_mostrando()
                 return True
             except Exception as e:
                 _escrever_log("  ERRO: %s" % e)
@@ -2200,16 +2267,18 @@ def gui(iniciar_oculto=False):
         _escrever_log("Nova versao disponivel: %s (voce tem %s)." % (info["versao"], APP_VERSION))
         if not getattr(sys, "frozen", False):
             return
-        if root.state() == "withdrawn" and not manual:
+        oculto = root.state() == "withdrawn" and not manual
+        if oculto:
+            # app escondido na bandeja (ex.: abriu junto com o Windows): atualiza sozinho
+            _escrever_log("Atualizando sozinho para a versao %s (app na bandeja)." % info["versao"])
             if icone["obj"] is not None:
                 try:
-                    icone["obj"].notify("Versao %s disponivel. Abra o app para atualizar." % info["versao"], APP_NAME)
+                    icone["obj"].notify("Atualizando para a versao %s..." % info["versao"], APP_NAME)
                 except Exception:
                     pass
-            return
-        if messagebox.askyesno(APP_NAME, "Versao %s disponivel (voce tem %s).\n\nAtualizar agora? O app vai "
-                                         "fechar, instalar e abrir de novo." % (info["versao"], APP_VERSION),
-                               parent=root):
+        if oculto or messagebox.askyesno(APP_NAME, "Versao %s disponivel (voce tem %s).\n\nAtualizar agora? O app vai "
+                                                   "fechar, instalar e abrir de novo." % (info["versao"], APP_VERSION),
+                                         parent=root):
             atualizando["v"] = True
             _escrever_log("Baixando a versao %s..." % info["versao"])
             ultimo = {"p": -1}
@@ -2224,7 +2293,7 @@ def gui(iniciar_oculto=False):
             def trabalho():
                 try:
                     pasta, origem = baixar_atualizacao(info, progresso)
-                    fila.put(("instalar", pasta, origem, info["versao"]))
+                    fila.put(("instalar", pasta, origem, info["versao"], oculto))
                 except Exception as e:
                     fila.put(("falha_atualizacao", e))
             threading.Thread(target=trabalho, daemon=True).start()
@@ -2682,7 +2751,7 @@ def gui(iniciar_oculto=False):
                         with nucleo.trava:
                             nucleo.salvos["_atualizacao_pendente"] = ev[3]
                             nucleo.salvar()
-                        instalar_atualizacao(ev[1], ev[2], ev[3])
+                        instalar_atualizacao(ev[1], ev[2], ev[3], bandeja=bool(ev[4]) if len(ev) > 4 else False)
                         sair()
                         return
                     except Exception as e:
@@ -2728,7 +2797,10 @@ def gui(iniciar_oculto=False):
     espelho.iniciar()
     monitor.iniciar()
     desligamento.iniciar()
-    root.after(4000, lambda: checar_atualizacao(manual=False))
+    def checar_periodico():
+        checar_atualizacao(manual=False)
+        root.after(6 * 3600 * 1000, checar_periodico)
+    root.after(4000, checar_periodico)
     root.after(150, processar)
     root.mainloop()
 
@@ -2821,7 +2893,7 @@ def log_atualizacao_path():
     return os.path.join(os.path.dirname(_config_path()), "atualizacao.log")
 
 
-def script_instalacao(pid, pasta, origem, destino, log, versao=""):
+def script_instalacao(pid, pasta, origem, destino, log, versao="", bandeja=False):
     """Script .bat que espera o app fechar, copia os arquivos novos e abre o app.
     - Usa os programas do Windows pelo caminho completo (System32): se houver outro
       'find'/'tasklist' no PATH (Git, MSYS...), nao confunde.
@@ -2860,18 +2932,18 @@ def script_instalacao(pid, pasta, origem, destino, log, versao=""):
         "goto copiar",
         ":ok",
         'echo [%date% %time%] Atualizacao instalada >> "%LOG%"',
-        'start "" "%s"' % exe,
+        ('start "" "%s" --bandeja' % exe) if bandeja else ('start "" "%s"' % exe),
         "goto limpar",
         ":falhou",
         'echo [%date% %time%] FALHOU: arquivos nao puderam ser substituidos >> "%LOG%"',
-        'start "" "%s" --falha-atualizacao' % exe,
+        'start "" "%s" --falha-atualizacao%s' % (exe, " --bandeja" if bandeja else ""),
         ":limpar",
         'rmdir /s /q "%s" 2>nul' % pasta,
         "",
     ])
 
 
-def instalar_atualizacao(pasta, origem, versao=""):
+def instalar_atualizacao(pasta, origem, versao="", bandeja=False):
     """Dispara o script de instalacao (o app deve fechar logo em seguida)."""
     import subprocess
     if not getattr(sys, "frozen", False):
@@ -2879,7 +2951,7 @@ def instalar_atualizacao(pasta, origem, versao=""):
     destino = os.path.dirname(os.path.abspath(sys.executable))
     bat = os.path.join(pasta, "instalar.bat")
     with open(bat, "w", encoding="mbcs" if os.name == "nt" else "utf-8") as f:
-        f.write(script_instalacao(os.getpid(), pasta, origem, destino, log_atualizacao_path(), versao))
+        f.write(script_instalacao(os.getpid(), pasta, origem, destino, log_atualizacao_path(), versao, bandeja))
     cmd = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe")
     subprocess.Popen([cmd, "/c", bat], cwd=pasta, close_fds=True,
                      creationflags=0x08000000 | 0x00000200)  # sem janela, grupo proprio
