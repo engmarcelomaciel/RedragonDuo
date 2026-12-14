@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.12.0"
+APP_VERSION = "2.13.0"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -1051,6 +1051,322 @@ def ler_config_perfil(path, profile):
 
 
 # ---------------------------------------------------------------------------
+# Funcao das teclas (remapeamento). Mesmo formato do rgb_keyboard (write_key_mapping):
+# 3 bytes por tecla, na MESMA posicao do LED da tecla, a partir do endereco
+# (perfil-1)*0x200. Escrita: comando 0x08. Leitura: comando 0x07 (como 0x05/0x06
+# das configuracoes). Codigos: 02 02 uu = tecla HID uu; 03 lo hi = midia (consumer);
+# 05 02 02 = Fn; 00 00 00 = nenhuma.
+# ---------------------------------------------------------------------------
+KEYMAP_POSICOES = LED_MAX + 1
+CODIGO_NENHUMA = (0x00, 0x00, 0x00)
+
+HID_NOMES = {0x28: "Enter", 0x29: "Esc", 0x2a: "Backspace", 0x2b: "Tab", 0x2c: "Espaco", 0x2d: "-", 0x2e: "=",
+             0x2f: "[ (US) / ´ (ABNT)", 0x30: "] (US) / [ (ABNT)", 0x31: "\\", 0x32: "] (ABNT)",
+             0x33: "; (US) / Ç (ABNT)", 0x34: "' (US) / ~ (ABNT)", 0x35: "` (US) / ' (ABNT)", 0x36: ",",
+             0x37: ".", 0x38: "/ (US) / ; (ABNT)", 0x39: "Caps Lock", 0x46: "Print Screen", 0x47: "Scroll Lock",
+             0x48: "Pause", 0x49: "Insert", 0x4a: "Home", 0x4b: "Page Up", 0x4c: "Delete", 0x4d: "End",
+             0x4e: "Page Down", 0x4f: "Seta direita", 0x50: "Seta esquerda", 0x51: "Seta baixo", 0x52: "Seta cima",
+             0x53: "Num Lock", 0x54: "Num /", 0x55: "Num *", 0x56: "Num -", 0x57: "Num +", 0x58: "Num Enter",
+             0x63: "Num .", 0x64: "\\ (ABNT, ao lado do Shift)", 0x65: "Menu", 0x87: "/ (ABNT, ao lado do Shift)",
+             0xe0: "Ctrl esquerdo", 0xe1: "Shift esquerdo", 0xe2: "Alt esquerdo", 0xe3: "Win esquerdo",
+             0xe4: "Ctrl direito", 0xe5: "Shift direito", 0xe6: "AltGr", 0xe7: "Win direito"}
+for _i in range(26):
+    HID_NOMES[0x04 + _i] = chr(ord("A") + _i)
+for _i, _c in enumerate("1234567890"):
+    HID_NOMES[0x1e + _i] = _c
+for _i in range(12):
+    HID_NOMES[0x3a + _i] = "F%d" % (_i + 1)
+    HID_NOMES[0x68 + _i] = "F%d" % (_i + 13)
+for _i, _c in enumerate("1234567890"):
+    HID_NOMES[0x59 + _i] = "Num %s" % _c
+MIDIA_NOMES = {0xcd: "Play/Pause", 0xb7: "Parar", 0xb6: "Faixa anterior", 0xb5: "Proxima faixa",
+               0xea: "Volume -", 0xe9: "Volume +", 0xe2: "Mudo", 0x183: "Player de midia", 0x223: "Navegador: inicio",
+               0x227: "Navegador: atualizar", 0x224: "Navegador: voltar", 0x225: "Navegador: avancar",
+               0x221: "Navegador: busca", 0x194: "Explorador de arquivos", 0x192: "Calculadora", 0x18a: "E-mail"}
+
+
+def descrever_codigo(c):
+    c = tuple(int(x) & 0xFF for x in c)
+    if c == CODIGO_NENHUMA:
+        return "Nenhuma (desativada)"
+    t, a, b = c
+    if t == 0x02 and a == 0x02:
+        return "Tecla %s" % HID_NOMES.get(b, "HID 0x%02X" % b)
+    if t == 0x03:
+        u = a | (b << 8)
+        return "Midia: %s" % MIDIA_NOMES.get(u, "0x%03X" % u)
+    if t == 0x05:
+        return "Fn"
+    return "Codigo especial %02X %02X %02X" % c
+
+
+def funcoes_teclas():
+    """Lista (rotulo, codigo) para o menu 'Mudar para'."""
+    f = [("Nenhuma (desativar a tecla)", CODIGO_NENHUMA)]
+    f += [("F%d (para macro do app)" % n, (0x02, 0x02, 0x68 + n - 13)) for n in range(13, 25)]
+    f += [("Midia: %s" % v, (0x03, k & 0xFF, k >> 8)) for k, v in MIDIA_NOMES.items()]
+    f += [("Tecla %s" % HID_NOMES[u], (0x02, 0x02, u)) for u in sorted(HID_NOMES)]
+    return f
+
+
+def pacote_ler_keymap(profile, posicao_byte, n):
+    addr = (profile - 1) * 0x200 + posicao_byte
+    pkt = [0x04, 0, 0, 0x07, n, addr & 0xFF, (addr >> 8) & 0xFF, 0x00] + [0x00] * 56
+    return _checksum(pkt)
+
+
+def ler_keymap(path, profile):
+    """Le as funcoes das teclas do perfil. Devolve lista de 170 codigos (3 bytes) ou None."""
+    if profile not in PROFILE_BASE:
+        return None
+    total = KEYMAP_POSICOES * 3
+    dados = []
+    pos = 0
+    while pos < total:
+        n = min(0x38, total - pos)
+        r = _perguntar(path, pacote_ler_keymap(profile, pos, n))
+        if not r or r[3] != 0x07:
+            return None
+        dados += list(r[8:8 + n])
+        pos += n
+    return [tuple(dados[i * 3:i * 3 + 3]) for i in range(KEYMAP_POSICOES)]
+
+
+def pacotes_keymap(profile, codigos):
+    """codigos: {posicao: (b0, b1, b2)}. Grava so essas posicoes (comando 0x08)."""
+    pk = []
+    for pos, c in sorted(codigos.items()):
+        addr = (profile - 1) * 0x200 + int(pos) * 3
+        pkt = [0x04, 0, 0, 0x08, 0x03, addr & 0xFF, (addr >> 8) & 0xFF, 0x00] + [int(x) & 0xFF for x in c] + [0x00] * 53
+        pk.append(_checksum(pkt))
+    return _wrap(*pk)
+
+
+# ---------------------------------------------------------------------------
+# Macros do app: teclas remapeadas para F13-F24 disparam acoes no PC (e eventos no HA).
+# Gancho de teclado do Windows (WH_KEYBOARD_LL) + SendInput.
+# ---------------------------------------------------------------------------
+VK_F13 = 0x7C
+TECLAS_MACRO = ["F%d" % n for n in range(13, 25)]
+TIPOS_MACRO = {"nada": "Nada (so o evento no HA)", "texto": "Digitar um texto", "atalho": "Atalho de teclas",
+               "abrir": "Abrir programa, pasta ou site", "perfil": "Trocar o perfil dos teclados",
+               "padrao": "Aplicar um padrao de cores"}
+_VK_NOMES = {"ctrl": 0x11, "control": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B, "windows": 0x5B,
+             "enter": 0x0D, "esc": 0x1B, "tab": 0x09, "espaco": 0x20, "space": 0x20, "backspace": 0x08,
+             "delete": 0x2E, "del": 0x2E, "insert": 0x2D, "home": 0x24, "end": 0x23, "pgup": 0x21, "pgdn": 0x22,
+             "cima": 0x26, "up": 0x26, "baixo": 0x28, "down": 0x28, "esquerda": 0x25, "left": 0x25,
+             "direita": 0x27, "right": 0x27, "prtsc": 0x2C, "printscreen": 0x2C, "mute": 0xAD,
+             "volume-": 0xAE, "volume+": 0xAF, "proxima": 0xB0, "anterior": 0xB1, "playpause": 0xB3}
+for _i in range(1, 25):
+    _VK_NOMES["f%d" % _i] = 0x6F + _i
+_EXTENDIDAS = {0x2D, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x25, 0x26, 0x27, 0x28, 0x5B, 0x2C}
+
+
+def vk_nome(vk):
+    for k, v in _VK_NOMES.items():
+        if v == vk and k not in ("control", "windows", "space", "up", "down", "left", "right", "printscreen"):
+            return k.upper() if len(k) > 1 else k
+    if 0x30 <= vk <= 0x39 or 0x41 <= vk <= 0x5A:
+        return chr(vk)
+    if 0x60 <= vk <= 0x69:
+        return "NUM%d" % (vk - 0x60)
+    return {0xA0: "SHIFT esq", 0xA1: "SHIFT dir", 0xA2: "CTRL esq", 0xA3: "CTRL dir", 0xA4: "ALT esq",
+            0xA5: "ALT dir / AltGr", 0x5C: "WIN dir", 0x5D: "MENU", 0xB2: "PARAR MIDIA", 0xB6: "EMAIL",
+            0xB7: "MEU COMPUTADOR", 0xA6: "NAVEGADOR VOLTAR", 0xA7: "NAVEGADOR AVANCAR", 0xAC: "NAVEGADOR INICIO",
+            0xC1: "ABNT /?", 0xC2: "ABNT NUM .", 0xBA: "OEM_1 (; ou Ç)", 0xBF: "OEM_2", 0xC0: "OEM_3",
+            0xDB: "OEM_4", 0xDC: "OEM_5", 0xDD: "OEM_6", 0xDE: "OEM_7", 0xE2: "OEM_102 (\\)",
+            0xBB: "=", 0xBC: ",", 0xBD: "-", 0xBE: "."}.get(vk, "VK 0x%02X" % vk)
+
+
+def interpretar_atalho(texto):
+    """'ctrl+shift+esc' -> [0x11, 0x10, 0x1B]."""
+    vks = []
+    for p in [x.strip().lower() for x in (texto or "").replace(" ", "").split("+") if x.strip()]:
+        if p in _VK_NOMES:
+            vks.append(_VK_NOMES[p])
+        elif len(p) == 1 and (p.isalnum()):
+            vks.append(ord(p.upper()))
+        else:
+            raise ValueError("tecla desconhecida no atalho: %s" % p)
+    return vks
+
+
+class _Entrada:
+    """SendInput (Windows)."""
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+        self.ct = ctypes
+
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                        ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+        class _U(ctypes.Union):
+            _fields_ = [("ki", KEYBDINPUT), ("pad", ctypes.c_byte * 32)]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", wintypes.DWORD), ("u", _U)]
+        self.KEYBDINPUT, self.INPUT = KEYBDINPUT, INPUT
+        self.user32 = ctypes.windll.user32
+
+    def _enviar(self, lista):
+        arr = (self.INPUT * len(lista))()
+        for i, (vk, scan, flags) in enumerate(lista):
+            arr[i].type = 1
+            arr[i].u.ki = self.KEYBDINPUT(vk, scan, flags, 0, 0)
+        self.user32.SendInput(len(lista), arr, self.ct.sizeof(self.INPUT))
+
+    def atalho(self, vks):
+        ev = []
+        for vk in vks:
+            ev.append((vk, 0, 0x1 if vk in _EXTENDIDAS else 0))
+        for vk in reversed(vks):
+            ev.append((vk, 0, 0x2 | (0x1 if vk in _EXTENDIDAS else 0)))
+        self._enviar(ev)
+
+    def texto(self, s):
+        ev = []
+        for ch in s.replace("\r\n", "\n"):
+            if ch == "\n":
+                ev += [(0x0D, 0, 0), (0x0D, 0, 2)]
+                continue
+            u = ch.encode("utf-16-le")
+            for j in range(0, len(u), 2):
+                cod = u[j] | (u[j + 1] << 8)
+                ev += [(0, cod, 0x4), (0, cod, 0x4 | 0x2)]
+        if ev:
+            self._enviar(ev)
+
+
+class GanchoTeclado:
+    """Gancho global de teclado (WH_KEYBOARD_LL) numa thread propria.
+    Ouvintes recebem (vk, scan, desceu, injetado). Teclas F13-F24 com macro configurada
+    sao engolidas (os outros programas nao as recebem)."""
+
+    def __init__(self, log=print):
+        self.log = log
+        self.ouvintes = []
+        self.engolir = lambda vk: False
+        self.thread = None
+        self.tid = None
+
+    def iniciar(self):
+        if sys.platform != "win32" or self.thread is not None:
+            return
+        self.thread = threading.Thread(target=self._laco, daemon=True, name="gancho-teclado")
+        self.thread.start()
+
+    def _laco(self):
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        self.tid = kernel32.GetCurrentThreadId()
+
+        class KBD(ctypes.Structure):
+            _fields_ = [("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD), ("flags", wintypes.DWORD),
+                        ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+        LRESULT = ctypes.c_ssize_t
+        PROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+        user32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+        user32.CallNextHookEx.restype = LRESULT
+        user32.SetWindowsHookExW.argtypes = [ctypes.c_int, PROC, ctypes.c_void_p, wintypes.DWORD]
+        user32.SetWindowsHookExW.restype = ctypes.c_void_p
+        user32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+        kernel32.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
+        kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+
+        def proc(n, wparam, lparam):
+            if n == 0:
+                k = ctypes.cast(lparam, ctypes.POINTER(KBD)).contents
+                desceu = wparam in (0x100, 0x104)
+                injetado = bool(k.flags & 0x10)
+                for fn in list(self.ouvintes):
+                    try:
+                        fn(k.vkCode, k.scanCode, desceu, injetado)
+                    except Exception:
+                        pass
+                try:
+                    if not injetado and self.engolir(k.vkCode):
+                        return 1
+                except Exception:
+                    pass
+            return user32.CallNextHookEx(None, n, wparam, lparam)
+        self._proc = PROC(proc)
+        h = user32.SetWindowsHookExW(13, self._proc, kernel32.GetModuleHandleW(None), 0)
+        if not h:
+            self.log("Gancho de teclado: nao consegui instalar (erro %d)" % kernel32.GetLastError())
+            self.thread = None
+            return
+        msg = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+        user32.UnhookWindowsHookEx(ctypes.c_void_p(h))
+
+
+class Macros:
+    """Executa as macros das teclas F13-F24 (vindas das teclas remapeadas, ex.: G1-G5)."""
+
+    def __init__(self, nucleo, log=print, entrada=None, abrir=None):
+        self.n = nucleo
+        self.log = log
+        self._entrada = entrada
+        self._abrir = abrir
+        self.ao_disparar = []      # funcoes(tecla, rotulo) -> ex.: evento no HA
+        self._apertadas = set()
+
+    def config(self):
+        return dict(self.n.salvos.get("_macros") or {})
+
+    def entrada(self):
+        if self._entrada is None:
+            self._entrada = _Entrada()
+        return self._entrada
+
+    def engolir(self, vk):
+        return VK_F13 <= vk <= VK_F13 + 11
+
+    def ouvir(self, vk, scan, desceu, injetado):
+        if injetado or not (VK_F13 <= vk <= VK_F13 + 11):
+            return
+        tecla = "F%d" % (vk - VK_F13 + 13)
+        if not desceu:
+            self._apertadas.discard(tecla)
+            return
+        if tecla in self._apertadas:        # repeticao de tecla segurada
+            return
+        self._apertadas.add(tecla)
+        threading.Thread(target=self.disparar, args=(tecla,), daemon=True).start()
+
+    def disparar(self, tecla):
+        m = self.config().get(tecla) or {}
+        rotulo = m.get("rotulo") or tecla
+        for fn in list(self.ao_disparar):
+            try:
+                fn(tecla, rotulo)
+            except Exception as e:
+                self.log("  macro %s: aviso ao HA falhou: %s" % (tecla, e))
+        tipo, valor = m.get("tipo", "nada"), m.get("valor", "")
+        try:
+            if tipo == "texto" and valor:
+                self.entrada().texto(valor)
+            elif tipo == "atalho" and valor:
+                self.entrada().atalho(interpretar_atalho(valor))
+            elif tipo == "abrir" and valor:
+                (self._abrir or os.startfile)(valor)
+            elif tipo == "perfil" and valor:
+                self.n.mudar_perfil(int(valor), origem="macro")
+            elif tipo == "padrao" and valor:
+                self.n.aplicar_padrao(valor, origem="macro")
+            if tipo != "nada":
+                self.log("Macro %s (%s): %s" % (rotulo, tecla, TIPOS_MACRO.get(tipo, tipo)))
+        except Exception as e:
+            self.log("  ERRO na macro %s: %s" % (rotulo, e))
+
+
+# ---------------------------------------------------------------------------
 # Configuracao salva
 # ---------------------------------------------------------------------------
 
@@ -1087,7 +1403,7 @@ def cfg_teclado(salvos, teclado):
     return base
 
 
-CAMPOS_EXTRAS = ("teclas", "mapa_led", "mapas", "layout")   # guardados mesmo quando quem aplica nao os conhece
+CAMPOS_EXTRAS = ("teclas", "mapa_led", "mapas", "layout", "keymap_original")   # guardados mesmo quando quem aplica nao os conhece
 
 
 def _com_extras(cfg, antigo):
@@ -1166,6 +1482,35 @@ class Nucleo:
                 fn()
             except Exception:
                 pass
+
+    # ---- funcoes das teclas ----
+    def ler_funcoes(self, teclado, perfil):
+        """Le as funcoes das teclas do perfil. Na primeira leitura guarda uma copia (original)."""
+        with self.trava:
+            codigos = ler_keymap(teclado["path"], int(perfil))
+            if codigos is None:
+                return None
+            cfg = dict(self.config(teclado))
+            orig = dict(cfg.get("keymap_original") or {})
+            if str(int(perfil)) not in orig:
+                orig[str(int(perfil))] = [list(c) for c in codigos]
+                cfg["keymap_original"] = orig
+                self.salvos[teclado["chave"]] = cfg
+                salvar_config(self.salvos)
+        return codigos
+
+    def original_funcao(self, teclado, perfil, posicao):
+        orig = (self.config(teclado).get("keymap_original") or {}).get(str(int(perfil)))
+        if orig and 0 <= posicao < len(orig):
+            return tuple(orig[posicao])
+        return None
+
+    def gravar_funcoes(self, teclado, perfis, codigos):
+        """codigos: {posicao: (b0,b1,b2)}; grava em cada perfil da lista."""
+        with self.trava:
+            for p in perfis:
+                enviar(teclado["path"], pacotes_keymap(int(p), codigos), self.log, espera_ms=100)
+        self.log("  funcoes de %d tecla(s) gravadas no(s) perfil(is) %s" % (len(codigos), ", ".join(map(str, perfis))))
 
     def teclados_na_mesa(self):
         """Teclados sonix na ordem da mesa (a mesma do painel), com o desenho de cada um."""
@@ -1941,6 +2286,31 @@ class Ponte:
 
     CAMPOS_BLOQUEIO = ("ativo", "perfil_bloqueado", "perfil_desbloqueado", "no_desligar")
 
+    def t_macro(self):
+        return "%s/grupo/macro/event" % self._base()
+
+    def publicar_macro(self, tecla, rotulo):
+        if self.cli and self.conectado:
+            self.cli.publish(self.t_macro(), json.dumps({"event_type": tecla, "tecla": rotulo}), qos=1)
+
+    def anunciar_macro(self):
+        if not self.cli:
+            return
+        c = self._c()
+        pre = c["prefixo_discovery"].strip("/") or "homeassistant"
+        ev = {
+            "name": "Tecla de macro",
+            "unique_id": "redragonduo_grupo_macro",
+            "state_topic": self.t_macro(),
+            "event_types": TECLAS_MACRO,
+            "icon": "mdi:gesture-tap-button",
+            "availability": [{"topic": self.t_status(), "payload_available": "online",
+                              "payload_not_available": "offline"}],
+            "device": {"identifiers": ["redragonduo_grupo"], "name": "Teclados", "manufacturer": "Redragon",
+                       "model": "Grupo (todos os teclados)", "sw_version": "%s %s" % (APP_NAME, APP_VERSION)},
+        }
+        self.cli.publish("%s/event/redragonduo_grupo_macro/config" % pre, json.dumps(ev), qos=1, retain=True)
+
     def t_padrao(self, sufixo):
         return "%s/grupo/padrao/%s" % (self._base(), sufixo)
 
@@ -2237,6 +2607,7 @@ class Ponte:
         self.cli.publish("%s/grupo/pc_em_uso/state" % self._base(), "", qos=1, retain=True)
         self.publicar_pc(getattr(self, "pc_bloqueado", None))
         self.anunciar_padroes()
+        self.anunciar_macro()
         self.publicar_estado_grupo()
 
     def estado_grupo(self):
@@ -2520,6 +2891,14 @@ def gui(iniciar_oculto=False):
     espelho = Espelho(nucleo, log=log)
     monitor = MonitorBloqueio(nucleo, log=log)
     monitor.ao_mudar = ponte.publicar_pc
+    gancho = GanchoTeclado(log=log)
+    macros = Macros(nucleo, log=log)
+    macros.ao_disparar.append(ponte.publicar_macro)
+    gancho.ouvintes.append(macros.ouvir)
+    gancho.engolir = lambda vk: (VK_F13 <= vk <= VK_F13 + 11 and
+                                 ("F%d" % (vk - VK_F13 + 13)) in (nucleo.salvos.get("_macros") or {}))
+    if nucleo.salvos.get("_macros"):
+        gancho.iniciar()
 
     def ao_desligar_windows():
         c = dict(BLOQUEIO_PADRAO)
@@ -3197,10 +3576,8 @@ def gui(iniciar_oculto=False):
         # ---- padroes de cores
         pad = ttk.Frame(win, padding=(10, 8, 10, 0))
         pad.pack(fill="x")
-        ttk.Label(pad, text="Padrao:").pack(side="left")
+        ttk.Label(pad, text="Padroes (lista a direita, use ↑ ↓):").pack(side="left", padx=(0, 6))
         var_padrao = tk.StringVar()
-        cb_padrao = ttk.Combobox(pad, textvariable=var_padrao, state="readonly", width=30)
-        cb_padrao.pack(side="left", padx=(4, 6))
 
         def nomes_padroes():
             lista = []
@@ -3213,13 +3590,20 @@ def gui(iniciar_oculto=False):
             return v[2:] if v[:2] in ("★ ", "✎ ") else v
 
         def recarregar_padroes(selecionar=None):
-            cb_padrao.configure(values=nomes_padroes())
-            if selecionar:
-                for v in nomes_padroes():
-                    if v[2:] == selecionar:
-                        var_padrao.set(v)
+            nomes = nomes_padroes()
+            lb.delete(0, "end")
+            for v in nomes:
+                lb.insert("end", v)
+            atual = selecionar or nome_selecionado()
+            for i, v in enumerate(nomes):
+                if v[2:] == atual:
+                    var_padrao.set(v)
+                    lb.selection_clear(0, "end")
+                    lb.selection_set(i)
+                    lb.activate(i)
+                    lb.see(i)
 
-        def usar_padrao(nome=None, padrao=None):
+        def usar_padrao(nome=None, padrao=None, enviar=True):
             p = padrao or nucleo.padrao(nome or nome_selecionado())
             if not p:
                 return
@@ -3232,10 +3616,54 @@ def gui(iniciar_oculto=False):
             desenhar()
             var_status.set("Padrao '%s' no desenho. Clique em 'Aplicar nos teclados' para gravar." % p["nome"]
                            if not var_vivo.get() else "Padrao '%s' enviado aos teclados." % p["nome"])
-            if var_vivo.get():
+            if var_vivo.get() and enviar:
                 enviar_tudo(ativar=False)
 
-        cb_padrao.bind("<<ComboboxSelected>>", lambda e: usar_padrao())
+        def ao_escolher_padrao(e=None):
+            sel = lb.curselection()
+            if not sel:
+                return
+            var_padrao.set(lb.get(sel[0]))
+            usar_padrao(enviar=False)
+            if var_mostrar.get():
+                agendar_previa()
+
+        est["previa"] = {"id": None, "geracao": 0}
+
+        def agendar_previa():
+            # espera parar de trocar (setas) e manda so o ultimo escolhido
+            pv = est["previa"]
+            if pv["id"] is not None:
+                try:
+                    win.after_cancel(pv["id"])
+                except Exception:
+                    pass
+            pv["id"] = win.after(300, enviar_previa)
+
+        def enviar_previa():
+            pv = est["previa"]
+            pv["id"] = None
+            pv["geracao"] += 1
+            minha = pv["geracao"]
+            p = int(var_p.get())
+            copia = {k: {"fundo": v["fundo"], "teclas": dict(v["teclas"])} for k, v in est["cores"].items()}
+            nome = nome_selecionado()
+
+            def trabalho():
+                if minha != est["previa"]["geracao"]:
+                    return None          # ja escolheram outro: pula este
+                for t in alvos:
+                    nucleo.aplicar_teclas(t, p, copia[t["chave"]], ativar=True)
+                with nucleo.trava:
+                    nucleo.salvos["_padrao_atual"] = nome
+                    salvar_config(nucleo.salvos)
+                for fn in list(nucleo.ouvintes_padroes):
+                    try:
+                        fn()
+                    except Exception:
+                        pass
+                return "Padrao '%s' no teclado (perfil %d)." % (nome, p)
+            trabalhos.put(trabalho)
         ttk.Button(pad, text="Personalizar...", command=lambda: personalizar()).pack(side="left")
         ttk.Button(pad, text="Salvar desenho como padrao...", command=lambda: salvar_desenho()).pack(side="left", padx=(4, 0))
         ttk.Button(pad, text="Excluir", command=lambda: excluir_padrao()).pack(side="left", padx=(4, 0))
@@ -3440,11 +3868,26 @@ def gui(iniciar_oculto=False):
             previa()
             return d
 
-        recarregar_padroes(nucleo.salvos.get("_padrao_atual"))
 
         # ---- desenho dos teclados
-        canvas = tk.Canvas(win, bg="#232323", highlightthickness=0)
-        canvas.pack(fill="both", expand=True, padx=10, pady=8)
+        meio = ttk.Frame(win)
+        meio.pack(fill="both", expand=True, padx=10, pady=8)
+        canvas = tk.Canvas(meio, bg="#232323", highlightthickness=0)
+        canvas.pack(side="left", fill="both", expand=True)
+        lado = ttk.Frame(meio)
+        lado.pack(side="right", fill="y", padx=(8, 0))
+        ttk.Label(lado, text="Padroes  (↑ ↓ troca)", font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        lbf = ttk.Frame(lado)
+        lbf.pack(fill="both", expand=True, pady=(4, 4))
+        lb = tk.Listbox(lbf, width=26, height=18, exportselection=False, activestyle="dotbox")
+        sb = ttk.Scrollbar(lbf, orient="vertical", command=lb.yview)
+        lb.configure(yscrollcommand=sb.set)
+        lb.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        var_mostrar = tk.BooleanVar(value=True)
+        ttk.Checkbutton(lado, text="Mostrar no teclado ao escolher", variable=var_mostrar).pack(anchor="w")
+        lb.bind("<<ListboxSelect>>", ao_escolher_padrao)
+        recarregar_padroes(nucleo.salvos.get("_padrao_atual"))
         rodape_lay = ttk.Frame(win, padding=(10, 0, 10, 0))
         rodape_lay.pack(fill="x")
 
@@ -3896,6 +4339,290 @@ def gui(iniciar_oculto=False):
         win.protocol("WM_DELETE_WINDOW", fechar)
         carregar_perfil()
         desenhar()
+        try:
+            lb.focus_set()
+        except Exception:
+            pass
+        return win
+
+    # ------------------------------------------------------------------ teclas e macros
+    janela_tm = {"win": None}
+
+    def janela_teclas_macros(aba=0):
+        if janela_tm["win"] is not None:
+            try:
+                janela_tm["win"].deiconify()
+                janela_tm["win"].lift()
+                return
+            except Exception:
+                janela_tm["win"] = None
+        alvos = nucleo.teclados_na_mesa()
+        win = tk.Toplevel(root)
+        janela_tm["win"] = win
+        win.title("Teclas e macros - %s" % APP_NAME)
+        win.transient(root)
+        abas = ttk.Notebook(win)
+        abas.pack(fill="both", expand=True, padx=10, pady=10)
+        eventos = queue.Queue()
+
+        # ---------- aba 1: teste de teclas
+        a1 = ttk.Frame(abas, padding=10)
+        abas.add(a1, text="Teste de teclas")
+        ttk.Label(a1, text="Aperte as teclas (M1-M4, G1-G5...) e veja o que cada uma envia ao Windows. "
+                           "Se nada aparecer, a tecla nao manda nenhuma tecla para o PC.",
+                  wraplength=640).pack(anchor="w")
+        txt = tk.Text(a1, height=16, width=86, font=("Consolas", 9))
+        txt.pack(fill="both", expand=True, pady=(8, 6))
+        ttk.Button(a1, text="Limpar", command=lambda: txt.delete("1.0", "end")).pack(anchor="e")
+        mods = set()
+
+        def ouvinte_teste(vk, scan, desceu, injetado):
+            eventos.put((time.time(), vk, scan, desceu, injetado))
+
+        def mostrar_eventos():
+            try:
+                while True:
+                    t0, vk, scan, desceu, injetado = eventos.get_nowait()
+                    nome = vk_nome(vk)
+                    if vk in (0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C):
+                        (mods.add if desceu else mods.discard)(nome)
+                    junto = " + ".join(sorted(m for m in mods if m != nome))
+                    linha = "%s  %s %-18s scan 0x%02X%s%s\n" % (
+                        time.strftime("%H:%M:%S", time.localtime(t0)), "\u2193" if desceu else "\u2191", nome, scan,
+                        ("   (com %s)" % junto) if (junto and desceu) else "", "  [gerada por programa]" if injetado else "")
+                    txt.insert("end", linha)
+                    txt.see("end")
+            except queue.Empty:
+                pass
+            if janela_tm["win"] is win:
+                win.after(80, mostrar_eventos)
+        gancho.ouvintes.append(ouvinte_teste)
+        gancho.iniciar()
+        win.after(80, mostrar_eventos)
+
+        # ---------- aba 2: funcoes das teclas
+        a2 = ttk.Frame(abas, padding=10)
+        abas.add(a2, text="Funcoes das teclas")
+        topo2 = ttk.Frame(a2)
+        topo2.pack(fill="x")
+        ttk.Label(topo2, text="Teclado:").pack(side="left")
+        nomes_t = [nucleo.config(t).get("nome") or t["chave"][-12:] for t in alvos]
+        var_t = tk.StringVar(value=nomes_t[0] if nomes_t else "")
+        ttk.Combobox(topo2, textvariable=var_t, values=nomes_t, state="readonly", width=14).pack(side="left", padx=(4, 10))
+        ttk.Label(topo2, text="Ler do perfil:").pack(side="left")
+        var_pl = tk.IntVar(value=int(nucleo.config(alvos[0]).get("profile", 1)) if alvos else 1)
+        ttk.Spinbox(topo2, from_=1, to=3, textvariable=var_pl, width=3, state="readonly").pack(side="left", padx=(4, 10))
+        ttk.Button(topo2, text="Ler do teclado", style="Acao.TButton", command=lambda: ler()).pack(side="left")
+        var_so = tk.BooleanVar(value=True)
+        ttk.Checkbutton(topo2, text="So teclas com funcao", variable=var_so, command=lambda: preencher()).pack(side="left", padx=(10, 0))
+
+        tv = ttk.Treeview(a2, columns=("pos", "tecla", "funcao", "orig"), show="headings", height=15)
+        for c, titulo, larg in (("pos", "Posicao", 70), ("tecla", "Tecla (desenho)", 130), ("funcao", "Funcao atual", 230),
+                                ("orig", "Original", 200)):
+            tv.heading(c, text=titulo)
+            tv.column(c, width=larg, anchor="w")
+        tv.pack(fill="both", expand=True, pady=8)
+        baixo = ttk.Frame(a2)
+        baixo.pack(fill="x")
+        ttk.Label(baixo, text="Mudar a selecionada para:").pack(side="left")
+        funcs = funcoes_teclas()
+        var_f = tk.StringVar(value=funcs[0][0])
+        ttk.Combobox(baixo, textvariable=var_f, values=[f[0] for f in funcs], state="readonly", width=34).pack(side="left", padx=4)
+        var_todos = tk.BooleanVar(value=True)
+        ttk.Checkbutton(baixo, text="Nos 3 perfis", variable=var_todos).pack(side="left", padx=(6, 0))
+        ttk.Button(baixo, text="Gravar", style="Acao.TButton", command=lambda: gravar()).pack(side="left", padx=(6, 0))
+        ttk.Button(baixo, text="Voltar ao original", command=lambda: restaurar()).pack(side="left", padx=(6, 0))
+        baixo2 = ttk.Frame(a2)
+        baixo2.pack(fill="x", pady=(8, 0))
+        ttk.Button(baixo2, text="Preparar G1-G5 para macros (F13-F17)", command=lambda: preparar_g()).pack(side="left")
+        var_st2 = tk.StringVar(value="Clique em 'Ler do teclado'. As teclas M1-M4 nao tem LED, entao aparecem so "
+                                     "pela posicao: use o Teste de teclas para saber o que cada uma faz.")
+        ttk.Label(a2, textvariable=var_st2, foreground="#555", wraplength=680).pack(anchor="w", pady=(6, 0))
+        est = {"codigos": None, "t": None, "p": 1}
+
+        def teclado_sel():
+            return alvos[nomes_t.index(var_t.get())] if var_t.get() in nomes_t else None
+
+        def nomes_por_pos(t):
+            cfg = nucleo.config(t)
+            return {i: n for n, i in mapa_leds(cfg, layout_do(t, cfg)).items()}
+
+        def preencher():
+            for i in tv.get_children():
+                tv.delete(i)
+            t, cods = est["t"], est["codigos"]
+            if not cods:
+                return
+            nomes = nomes_por_pos(t)
+            for pos, c in enumerate(cods):
+                if var_so.get() and c == CODIGO_NENHUMA and pos not in nomes:
+                    continue
+                o = nucleo.original_funcao(t, est["p"], pos)
+                tv.insert("", "end", iid=str(pos), values=(pos, nomes.get(pos, "?"), descrever_codigo(c),
+                                                            descrever_codigo(o) if o and tuple(o) != tuple(c) else ""))
+
+        def ler():
+            t = teclado_sel()
+            if not t:
+                return
+            p = int(var_pl.get())
+            var_st2.set("Lendo...")
+            win.update_idletasks()
+            try:
+                cods = nucleo.ler_funcoes(t, p)
+            except Exception as e:
+                cods = None
+                var_st2.set("Erro ao ler: %s" % e)
+            if cods is None:
+                var_st2.set("O teclado nao respondeu a leitura das funcoes. Me mande o registro para eu ajustar.")
+                return
+            est.update(codigos=cods, t=t, p=p)
+            preencher()
+            var_st2.set("Funcoes do perfil %d lidas (%d posicoes). Na primeira leitura o app guarda uma copia "
+                        "como 'original'." % (p, len(cods)))
+
+        def selecionadas():
+            return [int(i) for i in tv.selection()]
+
+        def gravar_codigos(cods):
+            t = est["t"]
+            perfis = [1, 2, 3] if var_todos.get() else [est["p"]]
+            for p in perfis:
+                if p != est["p"]:
+                    nucleo.ler_funcoes(t, p)      # garante a copia original de cada perfil
+            nucleo.gravar_funcoes(t, perfis, cods)
+            novos = nucleo.ler_funcoes(t, est["p"])
+            if novos:
+                est["codigos"] = novos
+            preencher()
+
+        def gravar():
+            if not est["codigos"]:
+                return
+            pos = selecionadas()
+            if not pos:
+                var_st2.set("Selecione uma ou mais linhas na lista.")
+                return
+            cod = dict(funcs).get(var_f.get(), CODIGO_NENHUMA)
+            gravar_codigos({p: cod for p in pos})
+            var_st2.set("Gravado: %d tecla(s) -> %s." % (len(pos), var_f.get()))
+
+        def restaurar():
+            if not est["codigos"]:
+                return
+            cods = {}
+            for p in selecionadas():
+                o = nucleo.original_funcao(est["t"], est["p"], p)
+                if o:
+                    cods[p] = o
+            if cods:
+                gravar_codigos(cods)
+                var_st2.set("%d tecla(s) de volta ao original." % len(cods))
+
+        def preparar_g():
+            t = next((x for x in alvos if layout_do(x, nucleo.config(x)) == "diti"), None)
+            if not t:
+                var_st2.set("Nenhum Diti (K585) conectado.")
+                return
+            var_t.set(nomes_t[alvos.index(t)])
+            ler()
+            if not est["codigos"]:
+                return
+            cfg = nucleo.config(t)
+            mapa = mapa_leds(cfg, layout_do(t, cfg))
+            cods = {mapa["G%d" % i]: (0x02, 0x02, 0x68 + i - 1) for i in range(1, 6) if "G%d" % i in mapa}
+            gravar_codigos(cods)
+            m = dict(nucleo.salvos.get("_macros") or {})
+            for i in range(1, 6):
+                m.setdefault("F%d" % (12 + i), {"tipo": "nada", "valor": "", "rotulo": "G%d" % i})
+            nucleo.salvos["_macros"] = m
+            nucleo.salvar()
+            carregar_macros()
+            var_st2.set("G1-G5 agora mandam F13-F17. Configure o que cada uma faz na aba Macros.")
+
+        # ---------- aba 3: macros
+        a3 = ttk.Frame(abas, padding=10)
+        abas.add(a3, text="Macros")
+        ttk.Label(a3, text="Teclas F13-F24 (por exemplo, G1-G5 depois de 'Preparar G1-G5') disparam estas acoes. "
+                           "Toda tecla tambem gera o evento 'Tecla de macro' no Home Assistant.",
+                  wraplength=680).grid(row=0, column=0, columnspan=5, sticky="w", pady=(0, 8))
+        for c, titulo in enumerate(("Tecla", "Nome", "Acao", "Valor (texto, atalho, programa, perfil ou padrao)")):
+            ttk.Label(a3, text=titulo, font=("Segoe UI", 9, "bold")).grid(row=1, column=c, sticky="w")
+        linhas = {}
+        nomes_tipo = list(TIPOS_MACRO.values())
+        for i, tecla in enumerate(TECLAS_MACRO):
+            r = 2 + i
+            ttk.Label(a3, text=tecla).grid(row=r, column=0, sticky="w", padx=(0, 6))
+            v_rot, v_tipo, v_val = tk.StringVar(), tk.StringVar(value=nomes_tipo[0]), tk.StringVar()
+            ttk.Entry(a3, textvariable=v_rot, width=8).grid(row=r, column=1, sticky="w", padx=2, pady=1)
+            ttk.Combobox(a3, textvariable=v_tipo, values=nomes_tipo, state="readonly", width=28).grid(
+                row=r, column=2, sticky="w", padx=2)
+            ttk.Entry(a3, textvariable=v_val, width=40).grid(row=r, column=3, sticky="we", padx=2)
+            ttk.Button(a3, text="Testar", width=7, command=lambda k=tecla: testar(k)).grid(row=r, column=4, padx=2)
+            linhas[tecla] = (v_rot, v_tipo, v_val)
+        ajuda = ("Exemplos: texto 'Bom dia!'; atalho 'ctrl+shift+esc' ou 'win+e'; abrir 'C:\\\\Windows\\\\notepad.exe' "
+                 "ou 'https://...'; perfil '1'; padrao 'Matrix'.")
+        ttk.Label(a3, text=ajuda, foreground="#555", wraplength=680).grid(row=3 + len(TECLAS_MACRO), column=0, columnspan=5,
+                                                                        sticky="w", pady=(8, 0))
+        rod3 = ttk.Frame(a3)
+        rod3.grid(row=4 + len(TECLAS_MACRO), column=0, columnspan=5, sticky="e", pady=(8, 0))
+        var_st3 = tk.StringVar()
+        ttk.Label(rod3, textvariable=var_st3, foreground="#555").pack(side="left", padx=(0, 10))
+        ttk.Button(rod3, text="Salvar macros", style="Acao.TButton", command=lambda: salvar_macros()).pack(side="left")
+
+        def carregar_macros():
+            m = nucleo.salvos.get("_macros") or {}
+            for tecla, (v_rot, v_tipo, v_val) in linhas.items():
+                d = m.get(tecla) or {}
+                v_rot.set(d.get("rotulo", ""))
+                v_tipo.set(TIPOS_MACRO.get(d.get("tipo", "nada"), nomes_tipo[0]))
+                v_val.set(d.get("valor", ""))
+
+        def ler_linhas():
+            inv = {v: k for k, v in TIPOS_MACRO.items()}
+            m = {}
+            for tecla, (v_rot, v_tipo, v_val) in linhas.items():
+                tipo = inv.get(v_tipo.get(), "nada")
+                if v_rot.get().strip() or v_val.get().strip() or tipo != "nada":
+                    m[tecla] = {"rotulo": v_rot.get().strip(), "tipo": tipo, "valor": v_val.get().strip()}
+            return m
+
+        def salvar_macros():
+            m = ler_linhas()
+            for tecla, d in m.items():
+                if d["tipo"] == "atalho":
+                    try:
+                        interpretar_atalho(d["valor"])
+                    except ValueError as e:
+                        messagebox.showerror(APP_NAME, "%s: %s" % (tecla, e), parent=win)
+                        return
+            nucleo.salvos["_macros"] = m
+            nucleo.salvar()
+            if m:
+                gancho.iniciar()
+            var_st3.set("Macros salvas (%d)." % len(m))
+
+        def testar(tecla):
+            m = ler_linhas()
+            nucleo.salvos["_macros"] = dict(nucleo.salvos.get("_macros") or {}, **({tecla: m[tecla]} if tecla in m else {}))
+            var_st3.set("Testando %s em 2 segundos (clique onde o texto deve aparecer)..." % tecla)
+            root.after(2000, lambda: threading.Thread(target=macros.disparar, args=(tecla,), daemon=True).start())
+
+        carregar_macros()
+
+        def fechar():
+            try:
+                gancho.ouvintes.remove(ouvinte_teste)
+            except ValueError:
+                pass
+            janela_tm["win"] = None
+            win.destroy()
+        win.protocol("WM_DELETE_WINDOW", fechar)
+        ttk.Button(win, text="Fechar", command=fechar).pack(anchor="e", padx=10, pady=(0, 10))
+        try:
+            abas.select(aba)
+        except Exception:
+            pass
         return win
 
     def janela_automacoes(aba=0):
@@ -4068,6 +4795,8 @@ def gui(iniciar_oculto=False):
                command=lambda: sincronizar()).pack(side="left", padx=(6, 0))
     ttk.Button(topo, text="Cores por tecla...", style="Acao.TButton",
                command=lambda: janela_teclas()).pack(side="left", padx=(6, 0))
+    ttk.Button(topo, text="Teclas e macros...", style="Acao.TButton",
+               command=lambda: janela_teclas_macros()).pack(side="left", padx=(6, 0))
     ttk.Button(topo, text="Automações...", style="Acao.TButton",
                command=lambda: janela_automacoes()).pack(side="right")
     ttk.Button(topo, text="MQTT / Home Assistant...", style="Acao.TButton",
@@ -4196,6 +4925,7 @@ def gui(iniciar_oculto=False):
     barra_menu.add_cascade(label="Configurações", menu=m_cfg)
     m_fer = tk.Menu(barra_menu, tearoff=0)
     m_fer.add_command(label="Cores por tecla...", command=lambda: janela_teclas())
+    m_fer.add_command(label="Teclas e macros...", command=lambda: janela_teclas_macros())
     m_fer.add_command(label="Diagnóstico de dispositivos USB", command=lambda: fazer_diagnostico())
     m_fer.add_separator()
     m_fer.add_command(label="Abrir pasta de configuração",
