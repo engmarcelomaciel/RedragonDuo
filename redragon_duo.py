@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.13.0"
+APP_VERSION = "2.13.1"
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -1107,6 +1107,17 @@ def funcoes_teclas():
     f += [("Midia: %s" % v, (0x03, k & 0xFF, k >> 8)) for k, v in MIDIA_NOMES.items()]
     f += [("Tecla %s" % HID_NOMES[u], (0x02, 0x02, u)) for u in sorted(HID_NOMES)]
     return f
+
+
+def posicoes_teclas_m(codigos, nomes_por_posicao):
+    """No Diti, M1-M4 nao tem LED e mandam F9-F12: acha as posicoes delas no mapa de funcoes
+    (posicoes fora do desenho com codigo F9..F12). Devolve {posicao: 'M1'..'M4'}."""
+    out = {}
+    for pos, c in enumerate(codigos or []):
+        c = tuple(c)
+        if pos not in nomes_por_posicao and c[0] == 0x02 and c[1] == 0x02 and 0x42 <= c[2] <= 0x45:
+            out[pos] = "M%d" % (c[2] - 0x42 + 1)
+    return out
 
 
 def pacote_ler_keymap(profile, posicao_byte, n):
@@ -4435,6 +4446,7 @@ def gui(iniciar_oculto=False):
         baixo2 = ttk.Frame(a2)
         baixo2.pack(fill="x", pady=(8, 0))
         ttk.Button(baixo2, text="Preparar G1-G5 para macros (F13-F17)", command=lambda: preparar_g()).pack(side="left")
+        ttk.Button(baixo2, text="M1-M4 so trocam as cores (tirar F9-F12)", command=lambda: desligar_m()).pack(side="left", padx=(8, 0))
         var_st2 = tk.StringVar(value="Clique em 'Ler do teclado'. As teclas M1-M4 nao tem LED, entao aparecem so "
                                      "pela posicao: use o Teste de teclas para saber o que cada uma faz.")
         ttk.Label(a2, textvariable=var_st2, foreground="#555", wraplength=680).pack(anchor="w", pady=(6, 0))
@@ -4454,6 +4466,9 @@ def gui(iniciar_oculto=False):
             if not cods:
                 return
             nomes = nomes_por_pos(t)
+            orig = (nucleo.config(t).get("keymap_original") or {}).get(str(est["p"]))
+            for pos, m in posicoes_teclas_m(orig or cods, nomes).items():
+                nomes[pos] = m + " (sem LED)"
             for pos, c in enumerate(cods):
                 if var_so.get() and c == CODIGO_NENHUMA and pos not in nomes:
                     continue
@@ -4539,6 +4554,25 @@ def gui(iniciar_oculto=False):
             nucleo.salvar()
             carregar_macros()
             var_st2.set("G1-G5 agora mandam F13-F17. Configure o que cada uma faz na aba Macros.")
+
+        def desligar_m():
+            t = next((x for x in alvos if layout_do(x, nucleo.config(x)) == "diti"), None)
+            if not t:
+                var_st2.set("Nenhum Diti (K585) conectado.")
+                return
+            var_t.set(nomes_t[alvos.index(t)])
+            ler()
+            if not est["codigos"]:
+                return
+            orig = (nucleo.config(t).get("keymap_original") or {}).get(str(est["p"])) or est["codigos"]
+            ms = posicoes_teclas_m(orig, nomes_por_pos(t))
+            if not ms:
+                var_st2.set("Nao achei as teclas M1-M4 (posicoes com F9-F12) no mapa de funcoes.")
+                return
+            gravar_codigos({pos: CODIGO_NENHUMA for pos in ms})
+            var_st2.set("%s: funcao F9-F12 desligada nos 3 perfis (posicoes %s). Se a troca de cores parar de "
+                        "funcionar, selecione as linhas e use 'Voltar ao original'."
+                        % (", ".join(sorted(ms.values())), ", ".join(map(str, sorted(ms)))))
 
         # ---------- aba 3: macros
         a3 = ttk.Frame(abas, padding=10)
