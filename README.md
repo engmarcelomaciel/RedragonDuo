@@ -1,9 +1,40 @@
 # Redragon Duo
 
+**[English](#english) · [Português](#portugues)**
+
+## English
+
+A small Windows app that controls **two Redragon keyboards at once**, the **K585 Diti** and the **K551 Mitra RGB**. Both use the Evision chip, USB `320F:5000`. The official Redragon apps only see one keyboard at a time, because both report the same USB ID, and having both apps installed caused conflicts.
+
+**Download (Windows):** https://github.com/engmarcelomaciel/RedragonDuo/raw/build/RedragonDuo-windows.zip
+Extract it to a fixed folder (for example `C:\Apps\RedragonDuo`) and run `RedragonDuo.exe`. The app updates itself afterwards.
+
+**Language:** the app follows the Windows language: Portuguese on a Portuguese Windows, English on any other. To change it, use **Settings → Idioma / Language**.
+
+**Features**
+- **Control both keyboards from one window:** effect, color, multicolor, brightness, speed, direction and profiles 1–3.
+- **Per-key colors:** an editor with drawings of the real keyboards (Diti with G1–G5, Mitra ABNT2), plus an LED scan to map any keyboard.
+- **42 color presets**, plus your own. Switch them with the ↑ ↓ arrows and see them live on the keyboards. Export and import as `.json`.
+- **Profile switching:** one profile when Windows is unlocked, another when it is locked or shutting down.
+- **Mirrored profile:** pressing a profile button on one keyboard switches the other to the same profile.
+- **Effect sync:** keeps the effects of the two keyboards in step.
+- **Home Assistant over MQTT** (auto-discovery): a light per keyboard plus a "Keyboards" group, speed, profile, a color preset selector, the PC lock state and a macro event.
+- **Keys and macros:** a key tester, remapping of key functions (for example, stopping M1–M4 from also sending F9–F12), and G1–G5 as macros (type text, shortcuts, open apps, switch profile or color preset).
+- Starts with Windows and runs in the tray.
+
+**Shared as-is.** It was made for my own setup (two keyboards, USB `320F:5000`). It isn't supported and I don't take feature requests. Other models may or may not work. If you want to adapt it, download the source and ask an AI assistant (that's how this app was built) to change it for your keyboard.
+
+The exe isn't code-signed, so Windows SmartScreen or your antivirus may warn about it. The full source is here, and the exe is built from it by GitHub Actions. The RGB protocol is based on [rgb_keyboard](https://github.com/dokutan/rgb_keyboard) by dokutan (GPL-3.0). This project is also GPL-3.0. Not affiliated with Redragon.
+
+---
+
+<a id="portugues"></a>
+## Português
+
 Configura a iluminação de vários teclados Redragon ao mesmo tempo e de forma independente. Feito para o **K551 Mitra RGB** e o **K585 Diti**, que usam o mesmo chip Evision (USB `320F:5000`). Também funciona com o chip SONiX (`0C45:5004`) dos Mitra mais antigos. Os apps oficiais da Redragon pegam só o primeiro teclado que o Windows lista, porque os dois têm a mesma identificação USB.
 
 O que dá para ajustar em cada teclado: efeito, cor, multicolorido, brilho (0–5, com limite por teclado), velocidade (0–3), direção, perfil (1–3) e qual perfil fica ativo.
-O app **não** mexe em remapeamento de teclas nem em macros.
+Também tem editor de cores por tecla, padrões de cores, funções das teclas e macros (veja abaixo).
 
 ## Como gerar o .exe (GitHub Actions)
 

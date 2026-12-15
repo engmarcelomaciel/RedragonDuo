@@ -24,7 +24,344 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.13.1"
+APP_VERSION = "2.14.0"
+
+
+# ---------------------------------------------------------------------------
+# Idioma: portugues (original) ou ingles. "_idioma" na config: auto | pt | en.
+# Automatico = idioma do Windows (portugues -> pt; qualquer outro -> en).
+# ---------------------------------------------------------------------------
+def _idioma_inicial():
+    try:
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        with open(os.path.join(base, "RedragonDuo", "config.json"), encoding="utf-8") as f:
+            v = json.load(f).get("_idioma", "auto")
+        if v in ("pt", "en"):
+            return v
+    except Exception:
+        pass
+    try:
+        if sys.platform == "win32":
+            import ctypes
+            return "pt" if (ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF) == 0x16 else "en"
+        import locale
+        return "pt" if (locale.getlocale()[0] or "").lower().startswith("pt") else "en"
+    except Exception:
+        return "pt"
+
+
+IDIOMA = os.environ.get("REDRAGONDUO_IDIOMA") or _idioma_inicial()
+
+TRAD_EN = {
+    # efeitos e direcoes
+    "Cor fixa": "Static color", "Respiracao (cor escolhida)": "Breathing (chosen color)",
+    "Respiracao colorida": "Breathing (colorful)", "Onda horizontal": "Horizontal wave", "Onda vertical": "Vertical wave",
+    "Onda diagonal": "Diagonal wave", "Pulso": "Pulse", "Furacao": "Hurricane", "Cascata": "Waterfall",
+    "Redemoinho": "Swirl", "Senoide": "Sine", "Vortice": "Vortex", "Chuva": "Rain", "Ondulacao": "Ripple",
+    "Reativo (tecla)": "Reactive (key)", "Reativo (ondulacao)": "Reactive (ripple)",
+    "Reativo (horizontal)": "Reactive (horizontal)", "Reativo (cor)": "Reactive (color)",
+    "Cores por tecla": "Per-key colors", "Desligado": "Off",
+    "Padrao": "Default", "Esquerda": "Left", "Direita": "Right",
+    # padroes prontos
+    "Por do sol": "Sunset", "Oceano": "Ocean", "Aurora boreal": "Northern lights", "Fogo": "Fire", "Gelo": "Ice",
+    "Arco-iris": "Rainbow", "Arco-iris diagonal": "Diagonal rainbow", "Explosao (centro)": "Burst (center)",
+    "Floresta": "Forest", "Galaxia": "Galaxy", "Brasil": "Brazil", "Natal": "Christmas", "Policia": "Police",
+    "Gamer vermelho": "Gamer red", "Gamer verde": "Gamer green", "Gamer azul": "Gamer blue", "Branco": "White",
+    "Branco quente": "Warm white", "Ouro": "Gold", "Menta": "Mint", "Roxo e rosa": "Purple and pink",
+    "Toxico": "Toxic", "Dia e noite": "Day and night", "Retro IBM": "Retro IBM", "Meu padrao": "My preset",
+    # grupos, tipos, layouts
+    "Esc e F1-F12": "Esc and F1-F12", "Linha dos numeros": "Number row", "Letras": "Letters",
+    "Modificadores (Shift, Ctrl, Enter...)": "Modifiers (Shift, Ctrl, Enter...)", "Setas": "Arrows",
+    "Teclado numerico": "Numpad", "W A S D": "W A S D", "Espaco": "Space",
+    "Cor unica": "Single color", "Degrade horizontal": "Horizontal gradient", "Degrade vertical": "Vertical gradient",
+    "Degrade diagonal": "Diagonal gradient", "Degrade do centro para fora": "Gradient from the center",
+    "Uma cor por linha": "One color per row", "Faixas verticais": "Vertical stripes", "Por zonas": "By zone",
+    "Mosaico (sorteado das cores)": "Mosaic (random from the colors)", "Ondas": "Waves",
+    "320F:5000 (revisao nova do K585)": "320F:5000 (new K585 revision)",
+    # erros e registro (nucleo)
+    "brilho fora da faixa 0-5": "brightness out of range 0-5", "velocidade fora da faixa 0-3": "speed out of range 0-3",
+    "este arquivo nao e um mapa de LEDs do RedragonDuo": "this file is not a RedragonDuo LED map",
+    "nenhum teclado reconhecido no arquivo": "no known keyboard in the file",
+    "este arquivo nao e um padrao de cores do RedragonDuo": "this file is not a RedragonDuo color preset",
+    "nenhum padrao valido no arquivo": "no valid preset in the file", "perfil deve ser 1, 2 ou 3": "profile must be 1, 2 or 3",
+    "LED fora da faixa": "LED out of range", "report 10 invalido: %s": "invalid report 10: %s",
+    "report 10 lido com tamanho/ID inesperado (%d bytes, ID %02X) - escrita cancelada":
+        "report 10 read with unexpected size/ID (%d bytes, ID %02X) - write cancelled",
+    "escrita bloqueada por seguranca (report %02X, %d bytes)": "write blocked for safety (report %02X, %d bytes)",
+    "falha no SET_FEATURE": "SET_FEATURE failed", "  nada mudou": "  nothing changed", "  antes: %s": "  before: %s",
+    "  agora: %s": "  now: %s", "  conferido: OK": "  verified: OK",
+    "  AVISO: o teclado nao guardou os valores enviados": "  WARNING: the keyboard did not keep the values sent",
+    "  report 10 original restaurado (%s)": "  original report 10 restored (%s)",
+    "Biblioteca 'hidapi' nao encontrada. Instale com: pip install hidapi": "'hidapi' library not found. Install it with: pip install hidapi",
+    "%s %s - diagnostico HID": "%s %s - HID diagnostic", "Data: %s": "Date: %s",
+    "* = teclado reconhecido pelo app": "* = keyboard recognized by the app", "  decodificado: %s": "  decoded: %s",
+    "Leitura Sinowealth falhou: %s": "Sinowealth read failed: %s", "falha ao escrever pacote %d": "failed to write packet %d",
+    "  %d pacotes enviados": "  %d packets sent",
+    # nomes de teclas e funcoes
+    "[ (US) / \u00b4 (ABNT)": "[ (US) / \u00b4 (ABNT)", "Seta direita": "Right arrow", "Seta esquerda": "Left arrow",
+    "Seta baixo": "Down arrow", "Seta cima": "Up arrow", "\\ (ABNT, ao lado do Shift)": "\\ (ABNT, next to Shift)",
+    "/ (ABNT, ao lado do Shift)": "/ (ABNT, next to Shift)", "Ctrl esquerdo": "Left Ctrl", "Shift esquerdo": "Left Shift",
+    "Alt esquerdo": "Left Alt", "Win esquerdo": "Left Win", "Ctrl direito": "Right Ctrl", "Shift direito": "Right Shift",
+    "Win direito": "Right Win", "Parar": "Stop", "Faixa anterior": "Previous track", "Proxima faixa": "Next track",
+    "Mudo": "Mute", "Player de midia": "Media player", "Navegador: inicio": "Browser: home",
+    "Navegador: atualizar": "Browser: refresh", "Navegador: voltar": "Browser: back", "Navegador: avancar": "Browser: forward",
+    "Navegador: busca": "Browser: search", "Explorador de arquivos": "File Explorer", "Calculadora": "Calculator",
+    "Nenhuma (desativada)": "None (disabled)", "Tecla %s": "Key %s", "Midia: %s": "Media: %s",
+    "Codigo especial %02X %02X %02X": "Special code %02X %02X %02X", "Nenhuma (desativar a tecla)": "None (disable the key)",
+    "F%d (para macro do app)": "F%d (for an app macro)",
+    "Nada (so o evento no HA)": "Nothing (only the HA event)", "Digitar um texto": "Type a text",
+    "Atalho de teclas": "Keyboard shortcut", "Abrir programa, pasta ou site": "Open a program, folder or website",
+    "Trocar o perfil dos teclados": "Switch the keyboards' profile", "Aplicar um padrao de cores": "Apply a color preset",
+    "SHIFT esq": "LEFT SHIFT", "SHIFT dir": "RIGHT SHIFT", "CTRL esq": "LEFT CTRL", "CTRL dir": "RIGHT CTRL",
+    "ALT esq": "LEFT ALT", "ALT dir / AltGr": "RIGHT ALT / AltGr", "WIN dir": "RIGHT WIN", "PARAR MIDIA": "MEDIA STOP",
+    "MEU COMPUTADOR": "MY COMPUTER", "NAVEGADOR VOLTAR": "BROWSER BACK", "NAVEGADOR AVANCAR": "BROWSER FORWARD",
+    "NAVEGADOR INICIO": "BROWSER HOME", "OEM_1 (; ou \u00c7)": "OEM_1 (; or \u00c7)",
+    "tecla desconhecida no atalho: %s": "unknown key in shortcut: %s",
+    "Gancho de teclado: nao consegui instalar (erro %d)": "Keyboard hook: could not install (error %d)",
+    "  macro %s: aviso ao HA falhou: %s": "  macro %s: HA notification failed: %s", "  ERRO na macro %s: %s": "  ERROR in macro %s: %s",
+    "  funcoes de %d tecla(s) gravadas no(s) perfil(is) %s": "  functions of %d key(s) written to profile(s) %s",
+    "padrao '%s' nao encontrado": "preset '%s' not found",
+    "  nao consegui ler o estado de um teclado: %s": "  could not read a keyboard's state: %s",
+    "  perfil %d gravado (o teclado continua no perfil %d)": "  profile %d written (the keyboard stays on profile %d)",
+    "Perfil %d nao existe nos dois teclados (so 1 a 3) - nao espelhado.": "Profile %d doesn't exist on both keyboards (only 1 to 3) - not mirrored.",
+    "  ERRO ao mudar perfil de '%s': %s": "  ERROR changing profile of '%s': %s",
+    "Perfil %d ativo em %d teclado(s).": "Profile %d active on %d keyboard(s).",
+    "Sincronizar: nenhum teclado ligado.": "Sync: no keyboard on.",
+    "Sincronizar: as velocidades estao diferentes - os efeitos vao se separar de novo.": "Sync: the speeds are different - the effects will drift apart again.",
+    "  ERRO ao sincronizar %s": "  ERROR syncing %s", "Efeitos sincronizados (%d teclados).": "Effects synced (%d keyboards).",
+    "Sincronizacao com erros.": "Sync finished with errors.", "  aviso: %s": "  warning: %s",
+    "Desligamento: erro (%s)": "Shutdown: error (%s)",
+    "Desligamento: nao consegui registrar a janela de aviso.": "Shutdown: could not register the notification window.",
+    "Desligamento: nao consegui criar a janela de aviso.": "Shutdown: could not create the notification window.",
+    "Bloqueio do Windows: erro (%s)": "Windows lock: error (%s)", "Windows %s -> perfil %d": "Windows %s -> profile %d",
+    "Espelho de perfil: erro ao ler o teclado (%s)": "Profile mirror: error reading the keyboard (%s)",
+    "Espelho de perfil: o teclado nao respondeu a leitura do perfil.": "Profile mirror: the keyboard didn't answer the profile read.",
+    "Perfil %d no '%s': o outro teclado so tem 3 perfis - nao espelhado.": "Profile %d on '%s': the other keyboard only has 3 profiles - not mirrored.",
+    "Perfil %d no '%s' -> espelhando nos outros.": "Profile %d on '%s' -> mirroring to the others.",
+    "bloqueado": "locked", "desbloqueado": "unlocked", "desconhecido": "unknown",
+    # MQTT / HA
+    "Tecla de macro": "Macro key", "Grupo (todos os teclados)": "Group (all keyboards)", "Padrao de cores": "Color preset",
+    "MQTT desativado (configure em 'MQTT / HA...').": "MQTT disabled (set it up in 'MQTT / Home Assistant...').",
+    "MQTT: conectando em %s:%s...": "MQTT: connecting to %s:%s...", "MQTT: conexao recusada (%s)": "MQTT: connection refused (%s)",
+    "MQTT: conectado": "MQTT: connected", "MQTT: desconectado (vai tentar de novo)": "MQTT: disconnected (will retry)",
+    "Sincronizar efeitos": "Sync effects", "Estado do PC": "PC state", "Trocar perfil ao bloquear": "Switch profile on lock",
+    "Perfil bloqueado ao desligar": "Locked profile on shutdown", "Perfil bloqueado": "Locked profile",
+    "Perfil desbloqueado": "Unlocked profile", "Teclado %s": "Keyboard %s", "Teclado %d": "Keyboard %d",
+    "MQTT: '%s' anunciado no HA": "MQTT: '%s' announced to HA", "MQTT: erro ao tratar %s: %s": "MQTT: error handling %s: %s",
+    "HA -> Teclados (todos): %s": "HA -> Keyboards (all): %s", "  ERRO em '%s': %s": "  ERROR on '%s': %s",
+    "HA -> Teclados (todos): velocidade %d": "HA -> Keyboards (all): speed %d",
+    "HA -> Teclados: padrao de cores '%s'": "HA -> Keyboards: color preset '%s'",
+    "  padrao '%s' gravado (%d teclas)": "  preset '%s' written (%d keys)", "HA -> Teclados (todos): perfil %s": "HA -> Keyboards (all): profile %s",
+    "HA -> automacao de bloqueio: %s = %s": "HA -> lock automation: %s = %s", "HA -> Teclados: sincronizar efeitos": "HA -> Keyboards: sync effects",
+    "HA -> Teclados (todos): multicolorido %s": "HA -> Keyboards (all): multicolor %s",
+    "HA -> '%s': velocidade %d": "HA -> '%s': speed %d", "HA -> '%s': multicolorido %s": "HA -> '%s': multicolor %s",
+    "MQTT: varredura falhou: %s": "MQTT: scan failed: %s",
+    "Windows desligando: perfil %d ativado em %d teclado(s).": "Windows shutting down: profile %d activated on %d keyboard(s).",
+    "MQTT: desligado": "MQTT: off", "Bloqueado": "Locked", "Desbloqueado": "Unlocked", "Teclados": "Keyboards",
+    "Velocidade": "Speed", "Perfil": "Profile", "Multicolorido": "Multicolor",
+    # painel
+    "Nome:": "Name:", "Efeito:": "Effect:", "Cor:": "Color:", "Escolher...": "Choose...",
+    "Multicolorido (arco-iris)": "Multicolor (rainbow)", "Brilho:": "Brightness:", "Velocidade:": "Speed:",
+    "Direcao:": "Direction:", "Perfil:": "Profile:", "Ativar ao aplicar": "Activate on apply", "Ordem das cores:": "Color order:",
+    "Brilho max.:": "Max brightness:", "Mostrando o perfil %d (ativo no teclado)": "Showing profile %d (active on the keyboard)",
+    "Aplicar grava e ativa o %d.": "Apply writes and activates %d.", "Aplicar grava no %d sem trocar.": "Apply writes to %d without switching.",
+    "Mostrando o perfil %d - o teclado esta no %d. %s": "Showing profile %d - the keyboard is on %d. %s",
+    "  ERRO ao ler o perfil %d de '%s': %s": "  ERROR reading profile %d of '%s': %s", "Cor do teclado": "Keyboard color",
+    "Aplicando em '%s'...": "Applying to '%s'...", "  ERRO: %s": "  ERROR: %s",
+    "Identificando '%s' (pisca branco)...": "Identifying '%s' (flashes white)...", "Teclado %d (Sinowealth)": "Keyboard %d (Sinowealth)",
+    "report 10: (clique em Ler)": "report 10: (click Read)", "Efeito (0-18):": "Effect (0-18):",
+    "Liberar escrita (experimental)": "Allow writing (experimental)", "Restaurar original": "Restore original",
+    "A escrita neste teclado e experimental.\n\nAntes, confirme com o botao Ler que os valores mudam quando voce usa as teclas Fn (brilho, velocidade, efeito).\n\nO app so altera os bytes 1 a 5 do report 10, confere o resultado e guarda um backup do original (botao Restaurar original). O report 5 (bootloader) nunca e escrito.\n\nLiberar a escrita?":
+        "Writing to this keyboard is experimental.\n\nFirst, use the Read button to confirm the values change when you use the Fn keys (brightness, speed, effect).\n\nThe app only changes bytes 1 to 5 of report 10, checks the result and keeps a backup of the original (Restore original button). Report 5 (bootloader) is never written.\n\nAllow writing?",
+    "  ERRO ao ler '%s': %s": "  ERROR reading '%s': %s",
+    "Lido de '%s': efeito=%d cor=%d veloc=%d brilho=%d dir=%d   [%s]": "Read from '%s': effect=%d color=%d speed=%d brightness=%d dir=%d   [%s]",
+    "'%s': escrita nao liberada (so leitura). Nome salvo.": "'%s': writing not allowed (read only). Name saved.",
+    "Gravar de volta o report 10 original (backup da primeira leitura)?": "Write back the original report 10 (backup from the first read)?",
+    "Nenhum teclado compativel encontrado. Feche os apps oficiais da Redragon e clique em Atualizar lista.":
+        "No compatible keyboard found. Close the official Redragon apps and click Refresh list.",
+    "%d teclado(s) encontrado(s).": "%d keyboard(s) found.", "Concluido com erros.": "Finished with errors.",
+    # atualizacao
+    "A atualizacao automatica so funciona no RedragonDuo.exe.": "Auto-update only works in RedragonDuo.exe.",
+    "Nao consegui verificar atualizacoes:\n%s": "Could not check for updates:\n%s",
+    "Verificacao de atualizacao falhou: %s": "Update check failed: %s", "Voce ja esta na versao mais nova (%s).": "You already have the latest version (%s).",
+    "Nova versao disponivel: %s (voce tem %s).": "New version available: %s (you have %s).",
+    "Atualizando sozinho para a versao %s (app na bandeja).": "Updating to version %s automatically (app in the tray).",
+    "Atualizando para a versao %s...": "Updating to version %s...",
+    "Versao %s disponivel (voce tem %s).\n\nAtualizar agora? O app vai fechar, instalar e abrir de novo.":
+        "Version %s is available (you have %s).\n\nUpdate now? The app will close, install and open again.",
+    "Baixando a versao %s...": "Downloading version %s...", "Atualizado para a vers\u00e3o %s.": "Updated to version %s.",
+    "(registro da instala\u00e7\u00e3o n\u00e3o encontrado)": "(installation log not found)",
+    "A atualiza\u00e7\u00e3o para %s N\u00c3O foi instalada. Veja %s": "The update to %s was NOT installed. See %s",
+    "A atualiza\u00e7\u00e3o para a vers\u00e3o %s n\u00e3o foi instalada (voc\u00ea continua na %s).\n\n\u00daltimas linhas do registro:\n%s\nAbrir o registro completo?":
+        "The update to version %s was not installed (you are still on %s).\n\nLast lines of the log:\n%s\nOpen the full log?",
+    "  ERRO ao sincronizar: %s": "  ERROR syncing: %s", "  ERRO ao aplicar config salva: %s": "  ERROR applying saved settings: %s",
+    "Diagnostico salvo em: %s": "Diagnostic saved to: %s", "  ERRO no diagnostico: %s": "  ERROR in the diagnostic: %s",
+    "Download conferido (SHA-256 ok). Instalando e reiniciando...": "Download verified (SHA-256 ok). Installing and restarting...",
+    "Nao consegui instalar a atualizacao:\n%s": "Could not install the update:\n%s",
+    "Falha ao baixar a atualizacao:\n%s": "Failed to download the update:\n%s",
+    "version.json sem o campo '%s'": "version.json without the '%s' field",
+    "o arquivo baixado nao confere com o SHA-256 publicado. O GitHub pode estar atualizando - tente de novo em alguns minutos.":
+        "the downloaded file doesn't match the published SHA-256. GitHub may still be updating - try again in a few minutes.",
+    "pacote com caminho invalido: %s": "package with an invalid path: %s",
+    "o pacote nao contem RedragonDuo\\RedragonDuo.exe": "the package doesn't contain RedragonDuo\\RedragonDuo.exe",
+    "a atualizacao automatica so funciona no RedragonDuo.exe": "auto-update only works in RedragonDuo.exe",
+    # editor de cores por tecla
+    "Nenhum teclado compativel conectado.": "No compatible keyboard connected.", "Cores por tecla - %s": "Per-key colors - %s",
+    "Clique ou arraste sobre as teclas para pintar. Botao direito pega a cor.": "Click or drag over the keys to paint. Right-click picks a color.",
+    "ERRO: %s": "ERROR: %s", "  ERRO (cores por tecla): %s": "  ERROR (per-key colors): %s",
+    "  ERRO ao guardar cores: %s": "  ERROR saving colors: %s", "Ativar este perfil ao aplicar": "Activate this profile on apply",
+    "Ao vivo (cada clique ja vai para o teclado)": "Live (each click goes straight to the keyboard)", "Pincel:": "Brush:",
+    "Fundo:": "Background:", "Pintar tudo": "Paint all", "Padroes (lista a direita, use \u2191 \u2193):": "Presets (list on the right, use \u2191 \u2193):",
+    "Padrao '%s' no desenho. Clique em 'Aplicar nos teclados' para gravar.": "Preset '%s' on the drawing. Click 'Apply to keyboards' to write it.",
+    "Padrao '%s' enviado aos teclados.": "Preset '%s' sent to the keyboards.", "Padrao '%s' no teclado (perfil %d).": "Preset '%s' on the keyboard (profile %d).",
+    "Personalizar...": "Customize...", "Salvar desenho como padrao...": "Save drawing as preset...", "Exportar...": "Export...",
+    "Importar...": "Import...", "\u2605 pronto   \u270e seu (tambem aparecem no HA)": "\u2605 built-in   \u270e yours (also shown in HA)",
+    "Nome do padrao (o desenho atual, tecla por tecla):": "Preset name (the current drawing, key by key):",
+    "Padrao '%s' salvo. Ele ja aparece no Home Assistant.": "Preset '%s' saved. It already shows up in Home Assistant.",
+    "Os padroes prontos (\u2605) nao podem ser excluidos.": "Built-in presets (\u2605) can't be deleted.",
+    "Excluir o padrao '%s'?": "Delete the preset '%s'?",
+    "Exportar so o padrao '%s'?\n\nSim: so ele.\nNao: todos os seus padroes (%d).": "Export only the preset '%s'?\n\nYes: only this one.\nNo: all your presets (%d).",
+    "Escolha um padrao na lista para exportar.": "Choose a preset in the list to export.", "Exportar padrao de cores": "Export color preset",
+    "%d padrao(oes) exportado(s) para %s": "%d preset(s) exported to %s", "Importar padroes de cores": "Import color presets",
+    "Nao consegui ler o arquivo:\n%s": "Could not read the file:\n%s", "%d padrao(oes) importado(s).": "%d preset(s) imported.",
+    "Personalizar padrao": "Customize preset", "Tipo:": "Type:", "Cores (botao direito tira):": "Colors (right-click removes):",
+    "Zonas (tipo 'Por zonas'):": "Zones ('By zone' type):", "Destaques (qualquer tipo):": "Highlights (any type):",
+    "Ver no desenho": "Preview on drawing", "Salvar padrao": "Save preset", "Padroes  (\u2191 \u2193 troca)": "Presets  (\u2191 \u2193 to switch)",
+    "Mostrar no teclado ao escolher": "Show on the keyboard when chosen", "Cor da tecla %s escolhida para o pincel.": "Color of key %s picked for the brush.",
+    "Cor do pincel": "Brush color", "Cor de fundo": "Background color", "Perfil %d gravado: %d teclas%s.": "Profile %d written: %d keys%s.",
+    " e perfil ativado": " and profile activated", "Gravando o perfil %d nos teclados...": "Writing profile %d to the keyboards...",
+    "Mapear LEDs": "Map LEDs", "Varredura (recomendado para mapear tudo):": "Scan (recommended to map everything):",
+    "Varrer %s": "Scan %s", "Nenhuma acendeu (Espaco)": "None lit (Space)", "Voltar (Backspace)": "Back (Backspace)",
+    "Parar varredura": "Stop scan", "Ajuste de uma tecla: clique numa tecla da tela.": "Adjust one key: click a key on screen.",
+    "Acendeu a tecla certa": "The right key lit", "Tecla sem LED": "Key without LED",
+    "Teclados apagados no perfil %d. Use 'Varrer' para mapear um teclado inteiro, ou clique numa tecla para ajustar so ela.":
+        "Keyboards blanked on profile %d. Use 'Scan' to map a whole keyboard, or click a key to adjust only that one.",
+    "Preparando o mapeamento (apagando todos os LEDs)...": "Preparing the mapping (turning all LEDs off)...",
+    "Varredura de %s: LED %d de %d aceso. Clique na tecla da tela que acendeu, ou Espaco se nenhuma acendeu. (%d teclas achadas)":
+        "Scanning %s: LED %d of %d lit. Click the on-screen key that lit up, or press Space if none did. (%d keys found)",
+    "A varredura agora e do %s. Clique numa tecla dele.": "The scan is now on %s. Click one of its keys.",
+    "Varredura de %s %s: %d teclas mapeadas. Use 'Exportar mapa...' para guardar uma copia.": "Scan of %s %s: %d keys mapped. Use 'Export map...' to keep a copy.",
+    "concluida": "finished", "parada": "stopped", "Tecla %s (%s)": "Key %s (%s)",
+    "LED %d aceso. Se acendeu outra tecla (ou nenhuma), use - / +.": "LED %d lit. If another key (or none) lit up, use - / +.",
+    "%s = LED %d guardado.": "%s = LED %d saved.", "%s marcada como sem LED.": "%s marked as having no LED.",
+    "Exportar mapa de LEDs": "Export LED map", "Mapa de LEDs": "LED map", "Mapa exportado para %s": "Map exported to %s",
+    "Importar mapa de LEDs": "Import LED map", "Nao consegui ler o mapa:\n%s": "Could not read the map:\n%s",
+    "%s (%d teclas)": "%s (%d keys)", "Mapa importado: %s": "Map imported: %s",
+    "nenhum teclado com o mesmo desenho": "no keyboard with the same drawing", "Desenho de %s:": "Drawing of %s:",
+    "Aplicar nos teclados": "Apply to keyboards", "Mapear LEDs...": "Map LEDs...", "Importar mapa...": "Import map...",
+    "Exportar mapa...": "Export map...",
+    # teclas e macros
+    "Teclas e macros - %s": "Keys and macros - %s", "Teste de teclas": "Key tester",
+    "Aperte as teclas (M1-M4, G1-G5...) e veja o que cada uma envia ao Windows. Se nada aparecer, a tecla nao manda nenhuma tecla para o PC.":
+        "Press the keys (M1-M4, G1-G5...) and see what each one sends to Windows. If nothing shows up, the key doesn't send anything to the PC.",
+    "   (com %s)": "   (with %s)", "  [gerada por programa]": "  [generated by a program]", "Funcoes das teclas": "Key functions",
+    "Teclado:": "Keyboard:", "Ler do perfil:": "Read from profile:", "Ler do teclado": "Read from keyboard",
+    "So teclas com funcao": "Only keys with a function", "Tecla (desenho)": "Key (drawing)", "Funcao atual": "Current function",
+    "Mudar a selecionada para:": "Change the selected one to:", "Nos 3 perfis": "On all 3 profiles", "Voltar ao original": "Back to original",
+    "Preparar G1-G5 para macros (F13-F17)": "Set up G1-G5 for macros (F13-F17)",
+    "M1-M4 so trocam as cores (tirar F9-F12)": "M1-M4 only switch colors (remove F9-F12)",
+    "Clique em 'Ler do teclado'. As teclas M1-M4 nao tem LED, entao aparecem so pela posicao: use o Teste de teclas para saber o que cada uma faz.":
+        "Click 'Read from keyboard'. M1-M4 have no LED, so they only show up by position: use the Key tester to see what each one does.",
+    " (sem LED)": " (no LED)", "Lendo...": "Reading...", "Erro ao ler: %s": "Read error: %s",
+    "O teclado nao respondeu a leitura das funcoes. Me mande o registro para eu ajustar.": "The keyboard didn't answer the function read.",
+    "Funcoes do perfil %d lidas (%d posicoes). Na primeira leitura o app guarda uma copia como 'original'.":
+        "Functions of profile %d read (%d positions). On the first read the app keeps a copy as 'original'.",
+    "Selecione uma ou mais linhas na lista.": "Select one or more rows in the list.", "Gravado: %d tecla(s) -> %s.": "Written: %d key(s) -> %s.",
+    "%d tecla(s) de volta ao original.": "%d key(s) back to original.", "Nenhum Diti (K585) conectado.": "No Diti (K585) connected.",
+    "G1-G5 agora mandam F13-F17. Configure o que cada uma faz na aba Macros.": "G1-G5 now send F13-F17. Set what each one does in the Macros tab.",
+    "Nao achei as teclas M1-M4 (posicoes com F9-F12) no mapa de funcoes.": "Could not find M1-M4 (positions with F9-F12) in the function map.",
+    "%s: funcao F9-F12 desligada nos 3 perfis (posicoes %s). Se a troca de cores parar de funcionar, selecione as linhas e use 'Voltar ao original'.":
+        "%s: F9-F12 function turned off (positions %s). If color switching stops working, select the rows and use 'Back to original'.",
+    "Teclas F13-F24 (por exemplo, G1-G5 depois de 'Preparar G1-G5') disparam estas acoes. Toda tecla tambem gera o evento 'Tecla de macro' no Home Assistant.":
+        "Keys F13-F24 (for example G1-G5 after 'Set up G1-G5') run these actions. Every key also fires the 'Macro key' event in Home Assistant.",
+    "Valor (texto, atalho, programa, perfil ou padrao)": "Value (text, shortcut, program, profile or preset)",
+    "Exemplos: texto 'Bom dia!'; atalho 'ctrl+shift+esc' ou 'win+e'; abrir 'C:\\\\Windows\\\\notepad.exe' ou 'https://...'; perfil '1'; padrao 'Matrix'.":
+        "Examples: text 'Good morning!'; shortcut 'ctrl+shift+esc' or 'win+e'; open 'C:\\\\Windows\\\\notepad.exe' or 'https://...'; profile '1'; preset 'Matrix'.",
+    "Salvar macros": "Save macros", "Macros salvas (%d).": "Macros saved (%d).",
+    "Testando %s em 2 segundos (clique onde o texto deve aparecer)...": "Testing %s in 2 seconds (click where the text should appear)...",
+    # automacoes
+    "  Bloqueio do Windows  ": "  Windows lock  ", "  Perfis  ": "  Profiles  ", "  Sincroniza\u00e7\u00e3o  ": "  Sync  ",
+    "Trocar o perfil dos teclados quando o Windows bloquear e desbloquear": "Switch the keyboards' profile when Windows locks and unlocks",
+    "Perfil com o PC desbloqueado:": "Profile when the PC is unlocked:", "Perfil com o PC bloqueado:": "Profile when the PC is locked:",
+    "Ao desligar ou reiniciar o Windows, deixar os teclados no perfil bloqueado": "On Windows shutdown or restart, leave the keyboards on the locked profile",
+    "Os teclados guardam o perfil ativo: na pr\u00f3xima vez que o PC ligar,\neles j\u00e1 sobem no perfil bloqueado (inclusive na tela de login).":
+        "The keyboards remember the active profile: next time the PC starts,\nthey come up on the locked profile (even on the login screen).",
+    "Estado agora: %s": "Current state: %s", "Os outros teclados seguem o perfil do:": "The other keyboards follow the profile of:",
+    "(ningu\u00e9m)": "(nobody)", "ningu\u00e9m": "nobody",
+    "Ao apertar um bot\u00e3o de perfil nesse teclado, os outros v\u00e3o para o mesmo perfil.\nOs perfis 1 a 3 s\u00e3o espelhados (o Mitra n\u00e3o tem o perfil 4).":
+        "When you press a profile button on that keyboard, the others switch to the same profile.\nProfiles 1 to 3 are mirrored (the Mitra has no profile 4).",
+    "Ressincronizar os efeitos a cada": "Re-sync the effects every", "minutos (0 = n\u00e3o ressincronizar)": "minutes (0 = don't re-sync)",
+    "Cada teclado roda o efeito com o pr\u00f3prio rel\u00f3gio e eles se separam com o tempo.\nUse o mesmo efeito e a mesma velocidade nos dois.":
+        "Each keyboard runs the effect on its own clock and they drift apart over time.\nUse the same effect and speed on both.",
+    "Automa\u00e7\u00f5es salvas.": "Automations saved.",
+    # MQTT dialogo
+    "MQTT / Home Assistant": "MQTT / Home Assistant", "Servidor (IP ou nome):": "Server (IP or name):", "Porta:": "Port:",
+    "Usuario:": "User:", "Senha:": "Password:", "Prefixo do Discovery:": "Discovery prefix:", "Topico base:": "Base topic:",
+    "Ativar integracao com o Home Assistant (MQTT)": "Enable Home Assistant integration (MQTT)",
+    "Usar TLS (normalmente porta 8883)": "Use TLS (usually port 8883)", "Aceitar certificado nao verificado (autoassinado)": "Accept unverified (self-signed) certificate",
+    "Para iniciar com o Windows: menu Configura\u00e7\u00f5es > Iniciar com o Windows.": "To start with Windows: Settings menu > Start with Windows.",
+    "A senha fica guardada criptografada para o seu usuario do Windows.": "The password is stored encrypted for your Windows user.",
+    "Porta invalida.": "Invalid port.", "Salvar e conectar": "Save and connect",
+    "Biblioteca paho-mqtt nao encontrada (pip install paho-mqtt).": "paho-mqtt library not found (pip install paho-mqtt).",
+    "MQTT: nao consegui iniciar: %s": "MQTT: could not start: %s",
+    # janela principal
+    "Atualizar teclados": "Refresh keyboards", "Aplicar em todos": "Apply to all", "Cores por tecla...": "Per-key colors...",
+    "Teclas e macros...": "Keys and macros...", "Automa\u00e7\u00f5es...": "Automations...", "MQTT / Home Assistant...": "MQTT / Home Assistant...",
+    "vers\u00e3o %s": "version %s", "Perfil segue: %s": "Profile follows: %s", "Bloqueio: %s": "Lock: %s",
+    "desbloqueado %d / bloqueado %d": "unlocked %d / locked %d", "Iniciar com o Windows: %s": "Start with Windows: %s",
+    "sim": "yes", "n\u00e3o": "no", "desativado": "off",
+    "Dispon\u00edvel s\u00f3 no RedragonDuo.exe, no Windows.": "Only available in RedragonDuo.exe, on Windows.",
+    "%s o in\u00edcio com o Windows - confirme o pedido de permiss\u00e3o do Windows...": "%s start with Windows - confirm the Windows permission prompt...",
+    "Ativando": "Enabling", "Desativando": "Disabling", "In\u00edcio com o Windows %s.": "Start with Windows %s.",
+    "ativado (abre logo ap\u00f3s o login)": "enabled (opens right after login)",
+    "Encontrei atalho(s) antigo(s) do Redragon Duo na pasta Inicializar:\n\n%s\n\nEles n\u00e3o s\u00e3o mais necess\u00e1rios. Remover?":
+        "Found old Redragon Duo shortcut(s) in the Startup folder:\n\n%s\n\nThey are no longer needed. Remove them?",
+    "Atalho antigo removido: %s": "Old shortcut removed: %s", "N\u00e3o consegui remover %s: %s": "Could not remove %s: %s",
+    "N\u00e3o foi poss\u00edvel %s o in\u00edcio com o Windows.\n\n%s": "Could not %s start with Windows.\n\n%s", "Tente de novo.": "Try again.",
+    "Dicas de uso": "Tips",
+    "- Feche os apps oficiais da Redragon (inclusive o \u00edcone perto do rel\u00f3gio) antes de usar.\n- Identificar: o teclado do painel pisca em branco por 2 segundos.\n- As setas no painel mudam a ordem dos teclados na janela.\n- Cada teclado tem 3 perfis: escolha o perfil no painel, ajuste e clique em Aplicar.\n- Fechar a janela s\u00f3 esconde o app; ele continua na bandeja (e no Home Assistant).\n- Para sair de vez: Arquivo > Sair, ou bot\u00e3o direito no \u00edcone da bandeja.":
+        "- Close the official Redragon apps (including the icon near the clock) before using it.\n- Identify: the panel's keyboard flashes white for 2 seconds.\n- The arrows on the panel change the order of the keyboards in the window.\n- Each keyboard has 3 profiles: choose the profile on the panel, adjust and click Apply.\n- Closing the window only hides the app; it stays in the tray (and in Home Assistant).\n- To quit: File > Exit, or right-click the tray icon.",
+    "Sobre o %s": "About %s",
+    "%s %s\n\nConfigura a ilumina\u00e7\u00e3o de v\u00e1rios teclados Redragon ao mesmo tempo, com integra\u00e7\u00e3o ao Home Assistant por MQTT.\n\nProtocolo baseado no projeto open source rgb_keyboard (dokutan), licen\u00e7a GPL-3.0.\nC\u00f3digo: github.com/%s":
+        "%s %s\n\nControls the lighting of several Redragon keyboards at once, with Home Assistant integration over MQTT.\n\nProtocol based on the open source rgb_keyboard project (dokutan), GPL-3.0 license.\nCode: github.com/%s",
+    "Atualizar lista de teclados": "Refresh keyboard list", "Esconder na bandeja": "Hide to tray", "Perfil espelhado...": "Mirrored profile...",
+    "Ressincroniza\u00e7\u00e3o autom\u00e1tica...": "Automatic re-sync...", "Iniciar com o Windows": "Start with Windows",
+    "Diagn\u00f3stico de dispositivos USB": "USB device diagnostic", "Abrir pasta de configura\u00e7\u00e3o": "Open settings folder",
+    "Abrir pasta do programa": "Open program folder", "Verificar atualiza\u00e7\u00f5es": "Check for updates",
+    "Aplicar configuracao salva": "Apply saved settings", "Verificar atualizacoes": "Check for updates",
+    "Icone de bandeja indisponivel (%s). Fechar a janela encerra o app.": "Tray icon unavailable (%s). Closing the window exits the app.",
+    "MQTT: reconectando...": "MQTT: reconnecting...", "Estado lido de %d teclado(s).": "State read from %d keyboard(s).",
+    "Dica: feche os apps oficiais da Redragon (inclusive o \u00edcone perto do rel\u00f3gio) antes de usar.":
+        "Tip: close the official Redragon apps (including the icon near the clock) before using it.",
+    "A permissao de administrador foi negada.": "Administrator permission was denied.", "codigo %d": "code %d",
+    "Nenhum teclado compativel encontrado.": "No compatible keyboard found.", "(sem nome)": "(no name)",
+    "Aplicando em %s...": "Applying to %s...", "  (Sinowealth: escrita nao liberada, pulando)": "  (Sinowealth: writing not allowed, skipping)",
+    "  ERRO:": "  ERROR:", "O %s ja esta aberto. Procure o icone perto do relogio.": "%s is already open. Look for the icon near the clock.",
+    # palavras soltas
+    "Abrir": "Open", "Acao": "Action", "Ajuda": "Help", "Aplicar": "Apply", "Arquivo": "File", "Automa\u00e7\u00f5es": "Automations",
+    "Cancelar": "Cancel", "Configura\u00e7\u00f5es": "Settings", "Excluir": "Delete", "Fechar": "Close", "Ferramentas": "Tools",
+    "Gravar": "Write", "Identificar": "Identify", "Ler": "Read", "Ligado": "On", "Limpar": "Clear", "Macros": "Macros",
+    "Nome": "Name", "Original": "Original", "Posicao": "Position", "Sair": "Exit", "Salvar": "Save", "Tecla": "Key",
+    "Terminar": "Finish", "Testar": "Test", "Todos": "All", " Registro ": " Log ", "Idioma / Language": "Idioma / Language",
+    "Autom\u00e1tico (do Windows)": "Automatic (from Windows)",
+    "O idioma muda quando o app abrir de novo. Reiniciar agora?": "The language changes when the app opens again. Restart now?",
+}
+
+
+def T(texto):
+    """Traduz um texto da interface (o original e em portugues)."""
+    if IDIOMA == "en":
+        return TRAD_EN.get(texto, texto)
+    return texto
+
+
+def T_volta(exibido, originais):
+    """Do texto exibido (traduzido) de volta ao valor original da lista."""
+    for o in originais:
+        if exibido == o or exibido == T(o):
+            return o
+    return exibido
+
 
 # ---------------------------------------------------------------------------
 # Dispositivos suportados
@@ -32,7 +369,7 @@ APP_VERSION = "2.13.1"
 # (VID, PID): descricao
 SUPPORTED_IDS = {
     (0x0C45, 0x5004): "SONiX 0C45:5004 (Mitra / K585 / K556 / K582 / K589)",
-    (0x320F, 0x5000): "320F:5000 (revisao nova do K585)",
+    (0x320F, 0x5000): T("320F:5000 (revisao nova do K585)"),
     (0x320F, 0x5004): "320F:5004",
     (0x0C45, 0x5104): "SONiX 0C45:5104 (K552)",
     (0x0C45, 0x5204): "SONiX 0C45:5204 (K550)",
@@ -134,13 +471,13 @@ def pacotes_modo(profile, nome_modo):
 
 def pacotes_brilho(profile, brilho):
     if not BRILHO_MIN <= brilho <= BRILHO_MAX:
-        raise ValueError("brilho fora da faixa 0-5")
+        raise ValueError(T("brilho fora da faixa 0-5"))
     return _wrap(_setting_packet(profile, CAMPO_BRILHO, brilho))
 
 
 def pacotes_velocidade(profile, veloc):
     if not VELOC_MIN <= veloc <= VELOC_MAX:
-        raise ValueError("velocidade fora da faixa 0-3")
+        raise ValueError(T("velocidade fora da faixa 0-3"))
     return _wrap(_setting_packet(profile, CAMPO_VELOC, 0x04 - veloc))
 
 
@@ -244,7 +581,7 @@ LAYOUTS_TECLAS = {
         ('Alt_l', 'Alt', 159, 218, 32, 31, None),
         ('n', 'N', 202, 218, 25, 31, None),
         ('p', 'P', 235, 218, 26, 31, None),
-        ('Space', 'Espaco', 272, 225, 78, 82, [(275, 229), (350, 226), (348, 300), (320, 308), (282, 306), (272, 270)]),
+        ('Space', T('Espaco'), 272, 225, 78, 82, [(275, 229), (350, 226), (348, 300), (320, 308), (282, 306), (272, 270)]),
         ('G1', 'G1', 328, 139, 45, 78, [(329, 141), (370, 140), (372, 200), (368, 216), (331, 218)]),
         ('G2', 'G2', 18, 52, 38, 42, [(20, 55), (54, 52), (55, 94), (19, 94)]),
         ('G3', 'G3', 18, 102, 38, 38, [(18, 102), (55, 102), (55, 140), (20, 140)]),
@@ -348,7 +685,7 @@ LAYOUTS_TECLAS = {
         ('Ctrl_l', 'Ctrl', 0, 178, 39, 31, None),
         ('Super_l', 'Win', 42, 178, 39, 31, None),
         ('Alt_l', 'Alt', 85, 178, 39, 31, None),
-        ('Space', 'Espaco', 128, 178, 209, 31, None),
+        ('Space', T('Espaco'), 128, 178, 209, 31, None),
         ('Alt_r', 'AltGr', 340, 178, 39, 31, None),
         ('Fn', 'Fn', 382, 178, 39, 31, None),
         ('Menu', 'Menu', 425, 178, 39, 31, None),
@@ -405,7 +742,7 @@ def ler_arquivo_mapa(texto):
     """Le o JSON exportado. Devolve lista de (nome, layout, {tecla: led})."""
     d = json.loads(texto)
     if d.get("formato") != FORMATO_MAPA:
-        raise ValueError("este arquivo nao e um mapa de LEDs do RedragonDuo")
+        raise ValueError(T("este arquivo nao e um mapa de LEDs do RedragonDuo"))
     out = []
     for t in d.get("teclados") or []:
         lay = _ALIAS_LAYOUT.get(t.get("layout"), t.get("layout"))
@@ -416,7 +753,7 @@ def ler_arquivo_mapa(texto):
                 if k in nomes and v is not None and 0 <= int(v) <= LED_MAX}
         out.append((t.get("nome") or lay, lay, leds))
     if not out:
-        raise ValueError("nenhum teclado reconhecido no arquivo")
+        raise ValueError(T("nenhum teclado reconhecido no arquivo"))
     return out
 
 
@@ -448,14 +785,14 @@ GRUPOS_TECLAS = {
     "espaco": {"Space"},
 }
 ORDEM_ZONAS = ["fkeys", "numeros", "letras", "mods", "nav", "setas", "numpad", "macro"]
-NOMES_GRUPOS = {"fkeys": "Esc e F1-F12", "numeros": "Linha dos numeros", "letras": "Letras",
-                "mods": "Modificadores (Shift, Ctrl, Enter...)", "nav": "Ins/Home/PgUp...",
-                "setas": "Setas", "numpad": "Teclado numerico", "macro": "G1-G5 (Diti)",
-                "wasd": "W A S D", "espaco": "Espaco"}
-TIPOS_PADRAO = {"solido": "Cor unica", "grad_h": "Degrade horizontal", "grad_v": "Degrade vertical",
-                "diagonal": "Degrade diagonal", "radial": "Degrade do centro para fora",
-                "linhas": "Uma cor por linha", "colunas": "Faixas verticais", "zonas": "Por zonas",
-                "aleatorio": "Mosaico (sorteado das cores)", "onda": "Ondas"}
+NOMES_GRUPOS = {"fkeys": T("Esc e F1-F12"), "numeros": T("Linha dos numeros"), "letras": T("Letras"),
+                "mods": T("Modificadores (Shift, Ctrl, Enter...)"), "nav": "Ins/Home/PgUp...",
+                "setas": T("Setas"), "numpad": T("Teclado numerico"), "macro": "G1-G5 (Diti)",
+                "wasd": T("W A S D"), "espaco": T("Espaco")}
+TIPOS_PADRAO = {"solido": T("Cor unica"), "grad_h": T("Degrade horizontal"), "grad_v": T("Degrade vertical"),
+                "diagonal": T("Degrade diagonal"), "radial": T("Degrade do centro para fora"),
+                "linhas": T("Uma cor por linha"), "colunas": T("Faixas verticais"), "zonas": T("Por zonas"),
+                "aleatorio": T("Mosaico (sorteado das cores)"), "onda": T("Ondas")}
 
 
 def _zona_de(nome):
@@ -625,7 +962,7 @@ def ler_arquivo_padroes(texto):
     elif isinstance(d, dict) and d.get("tipo") in TIPOS_PADRAO or (isinstance(d, dict) and d.get("tipo") == "teclas"):
         lista = [d]
     else:
-        raise ValueError("este arquivo nao e um padrao de cores do RedragonDuo")
+        raise ValueError(T("este arquivo nao e um padrao de cores do RedragonDuo"))
     out = []
     for p in lista:
         if not isinstance(p, dict) or not p.get("nome"):
@@ -634,15 +971,15 @@ def ler_arquivo_padroes(texto):
             continue
         out.append(p)
     if not out:
-        raise ValueError("nenhum padrao valido no arquivo")
+        raise ValueError(T("nenhum padrao valido no arquivo"))
     return out
 
 
 def pacote_led(profile, indice, r, g, b):
     if profile not in PROFILE_BASE:
-        raise ValueError("perfil deve ser 1, 2 ou 3")
+        raise ValueError(T("perfil deve ser 1, 2 ou 3"))
     if not 0 <= indice <= LED_MAX:
-        raise ValueError("LED fora da faixa")
+        raise ValueError(T("LED fora da faixa"))
     addr = (profile - 1) * 0x200 + indice * 3
     pkt = [0x04, 0, 0, 0x11, 0x03, addr & 0xFF, (addr >> 8) & 0xFF, 0x00,
            r & 0xFF, g & 0xFF, b & 0xFF] + [0x00] * 53
@@ -669,7 +1006,7 @@ def pacotes_config(cfg):
     """cfg: dict com profile, modo, cor (#rrggbb), arcoiris, brilho, velocidade, direcao, ativar_perfil"""
     p = int(cfg.get("profile", 1))
     if p not in PROFILE_BASE:
-        raise ValueError("perfil deve ser 1, 2 ou 3")
+        raise ValueError(T("perfil deve ser 1, 2 ou 3"))
     cor = cfg.get("cor", "#ff0000").lstrip("#")
     r, g, b = int(cor[0:2], 16), int(cor[2:4], 16), int(cor[4:6], 16)
     r, g, b = reordenar_cor(r, g, b, cfg.get("ordem_cor", "RGB"))
@@ -721,7 +1058,7 @@ SINO_IDS = {(0x258A, 0x002A): "Sinowealth 258A:002A (Mitra K551-1)"}
 SINO_REPORT = 0x0A
 SINO_LEN = 42
 SINO_REPORTS_PROIBIDOS = {0x05}
-SINO_CORES = ["Vermelho", "Laranja", "Amarelo", "Verde", "Ciano", "Azul", "Roxo", "Branco", "Multicolorido"]
+SINO_CORES = ["Vermelho", "Laranja", "Amarelo", "Verde", "Ciano", "Azul", "Roxo", T("Branco"), T("Multicolorido")]
 SINO_EFEITO_MAX = 18
 SINO_VELOC_MAX = 5
 SINO_BRILHO_MAX = 5
@@ -739,7 +1076,7 @@ CONFIG_SINO_PADRAO = {
 def sino_decodificar(raw):
     raw = list(raw)
     if len(raw) < 6 or raw[0] != SINO_REPORT:
-        raise ValueError("report 10 invalido: %s" % _hex(raw[:8]))
+        raise ValueError(T("report 10 invalido: %s") % _hex(raw[:8]))
     return {"efeito": raw[1], "cor": raw[2], "velocidade": raw[3], "brilho": raw[4], "direcao": raw[5]}
 
 
@@ -747,7 +1084,7 @@ def sino_patch(atual, cfg):
     """Copia do report atual com SO os bytes 1-5 trocados."""
     buf = list(atual)
     if len(buf) != SINO_LEN or buf[0] != SINO_REPORT:
-        raise ValueError("report 10 lido com tamanho/ID inesperado (%d bytes, ID %02X) - escrita cancelada"
+        raise ValueError(T("report 10 lido com tamanho/ID inesperado (%d bytes, ID %02X) - escrita cancelada")
                          % (len(buf), buf[0] if buf else -1))
     buf[1] = max(0, min(SINO_EFEITO_MAX, int(cfg["efeito"])))
     buf[2] = max(0, min(len(SINO_CORES) - 1, int(cfg["cor"])))
@@ -817,14 +1154,14 @@ def sino_ler(teclado):
 
 def _sino_gravar(path, buf):
     if not buf or buf[0] in SINO_REPORTS_PROIBIDOS or buf[0] != SINO_REPORT or len(buf) != SINO_LEN:
-        raise RuntimeError("escrita bloqueada por seguranca (report %02X, %d bytes)" % (buf[0], len(buf)))
+        raise RuntimeError(T("escrita bloqueada por seguranca (report %02X, %d bytes)") % (buf[0], len(buf)))
     hid = _hid()
     dev = hid.device()
     dev.open_path(path)
     try:
         n = dev.send_feature_report(bytes(buf))
         if n < 0:
-            raise IOError("falha no SET_FEATURE")
+            raise IOError(T("falha no SET_FEATURE"))
     finally:
         dev.close()
 
@@ -833,15 +1170,15 @@ def sino_aplicar(teclado, cfg, log=print):
     atual = sino_ler(teclado)
     novo = sino_patch(atual, cfg)
     if novo == atual:
-        log("  nada mudou")
+        log(T("  nada mudou"))
         return True
-    log("  antes: %s" % _hex(atual[:8]))
+    log(T("  antes: %s") % _hex(atual[:8]))
     _sino_gravar(teclado["path"], novo)
     time.sleep(0.15)
     depois = _sino_ler_path(_hid(), teclado["path"])
-    log("  agora: %s" % _hex(depois[:8]))
+    log(T("  agora: %s") % _hex(depois[:8]))
     ok = depois[1:6] == novo[1:6]
-    log("  conferido: OK" if ok else "  AVISO: o teclado nao guardou os valores enviados")
+    log(T("  conferido: OK") if ok else T("  AVISO: o teclado nao guardou os valores enviados"))
     return ok
 
 
@@ -850,7 +1187,7 @@ def sino_restaurar(teclado, log=print):
     with open(bp, "r", encoding="utf-8") as f:
         orig = json.load(f)["report_0a"]
     _sino_gravar(teclado["path"], list(orig))
-    log("  report 10 original restaurado (%s)" % _hex(orig[:8]))
+    log(T("  report 10 original restaurado (%s)") % _hex(orig[:8]))
 
 
 # ---------------------------------------------------------------------------
@@ -863,7 +1200,7 @@ def _hid():
         import hid  # pip install hidapi
         return hid
     except ImportError:
-        raise RuntimeError("Biblioteca 'hidapi' nao encontrada. Instale com: pip install hidapi")
+        raise RuntimeError(T("Biblioteca 'hidapi' nao encontrada. Instale com: pip install hidapi"))
 
 
 def _path_str(path):
@@ -915,8 +1252,8 @@ def listar_teclados():
 def diagnostico():
     """Grava a lista de TODOS os dispositivos HID num .txt na Area de Trabalho e devolve o caminho."""
     hid = _hid()
-    linhas = ["%s %s - diagnostico HID" % (APP_NAME, APP_VERSION),
-              "Data: %s" % time.strftime("%Y-%m-%d %H:%M:%S"), ""]
+    linhas = [T("%s %s - diagnostico HID") % (APP_NAME, APP_VERSION),
+              T("Data: %s") % time.strftime("%Y-%m-%d %H:%M:%S"), ""]
     try:
         escolhidos = {t["chave"] for t in listar_teclados()}
     except Exception:
@@ -930,15 +1267,15 @@ def diagnostico():
                          d.get("usage_page", 0) or 0, d.get("usage", 0) or 0,
                          (d.get("manufacturer_string") or "").strip(), (d.get("product_string") or "").strip()))
         linhas.append("      %s" % _path_str(d.get("path", b"")))
-    linhas += ["", "* = teclado reconhecido pelo app", ""]
+    linhas += ["", T("* = teclado reconhecido pelo app"), ""]
     try:
         for t in listar_sino(hid):
             raw = _sino_ler_path(hid, t["path"])
             linhas.append("Sinowealth %s" % _path_str(t["path"]))
             linhas.append("  report 10 (%d bytes): %s" % (len(raw), _hex(raw)))
-            linhas.append("  decodificado: %s" % sino_decodificar(raw))
+            linhas.append(T("  decodificado: %s") % sino_decodificar(raw))
     except Exception as e:
-        linhas.append("Leitura Sinowealth falhou: %s" % e)
+        linhas.append(T("Leitura Sinowealth falhou: %s") % e)
     desktop = os.path.join(os.environ.get("USERPROFILE") or os.path.expanduser("~"), "Desktop")
     if not os.path.isdir(desktop):
         desktop = os.path.expanduser("~")
@@ -956,7 +1293,7 @@ def enviar(path, pacotes, log=print, espera_ms=1000):
         for i, pkt in enumerate(pacotes):
             n = dev.write(bytes(pkt))
             if n < 0:
-                raise IOError("falha ao escrever pacote %d" % i)
+                raise IOError(T("falha ao escrever pacote %d") % i)
             try:
                 dev.read(64, espera_ms)  # o teclado responde cada pacote
             except Exception:
@@ -964,7 +1301,7 @@ def enviar(path, pacotes, log=print, espera_ms=1000):
             time.sleep(0.01)
     finally:
         dev.close()
-    log("  %d pacotes enviados" % len(pacotes))
+    log(T("  %d pacotes enviados") % len(pacotes))
 
 
 # ---------------------------------------------------------------------------
@@ -1060,16 +1397,16 @@ def ler_config_perfil(path, profile):
 KEYMAP_POSICOES = LED_MAX + 1
 CODIGO_NENHUMA = (0x00, 0x00, 0x00)
 
-HID_NOMES = {0x28: "Enter", 0x29: "Esc", 0x2a: "Backspace", 0x2b: "Tab", 0x2c: "Espaco", 0x2d: "-", 0x2e: "=",
-             0x2f: "[ (US) / ´ (ABNT)", 0x30: "] (US) / [ (ABNT)", 0x31: "\\", 0x32: "] (ABNT)",
+HID_NOMES = {0x28: "Enter", 0x29: "Esc", 0x2a: "Backspace", 0x2b: "Tab", 0x2c: T("Espaco"), 0x2d: "-", 0x2e: "=",
+             0x2f: T("[ (US) / ´ (ABNT)"), 0x30: "] (US) / [ (ABNT)", 0x31: "\\", 0x32: "] (ABNT)",
              0x33: "; (US) / Ç (ABNT)", 0x34: "' (US) / ~ (ABNT)", 0x35: "` (US) / ' (ABNT)", 0x36: ",",
              0x37: ".", 0x38: "/ (US) / ; (ABNT)", 0x39: "Caps Lock", 0x46: "Print Screen", 0x47: "Scroll Lock",
              0x48: "Pause", 0x49: "Insert", 0x4a: "Home", 0x4b: "Page Up", 0x4c: "Delete", 0x4d: "End",
-             0x4e: "Page Down", 0x4f: "Seta direita", 0x50: "Seta esquerda", 0x51: "Seta baixo", 0x52: "Seta cima",
+             0x4e: "Page Down", 0x4f: T("Seta direita"), 0x50: T("Seta esquerda"), 0x51: T("Seta baixo"), 0x52: T("Seta cima"),
              0x53: "Num Lock", 0x54: "Num /", 0x55: "Num *", 0x56: "Num -", 0x57: "Num +", 0x58: "Num Enter",
-             0x63: "Num .", 0x64: "\\ (ABNT, ao lado do Shift)", 0x65: "Menu", 0x87: "/ (ABNT, ao lado do Shift)",
-             0xe0: "Ctrl esquerdo", 0xe1: "Shift esquerdo", 0xe2: "Alt esquerdo", 0xe3: "Win esquerdo",
-             0xe4: "Ctrl direito", 0xe5: "Shift direito", 0xe6: "AltGr", 0xe7: "Win direito"}
+             0x63: "Num .", 0x64: T("\\ (ABNT, ao lado do Shift)"), 0x65: "Menu", 0x87: T("/ (ABNT, ao lado do Shift)"),
+             0xe0: T("Ctrl esquerdo"), 0xe1: T("Shift esquerdo"), 0xe2: T("Alt esquerdo"), 0xe3: T("Win esquerdo"),
+             0xe4: T("Ctrl direito"), 0xe5: T("Shift direito"), 0xe6: "AltGr", 0xe7: T("Win direito")}
 for _i in range(26):
     HID_NOMES[0x04 + _i] = chr(ord("A") + _i)
 for _i, _c in enumerate("1234567890"):
@@ -1079,33 +1416,33 @@ for _i in range(12):
     HID_NOMES[0x68 + _i] = "F%d" % (_i + 13)
 for _i, _c in enumerate("1234567890"):
     HID_NOMES[0x59 + _i] = "Num %s" % _c
-MIDIA_NOMES = {0xcd: "Play/Pause", 0xb7: "Parar", 0xb6: "Faixa anterior", 0xb5: "Proxima faixa",
-               0xea: "Volume -", 0xe9: "Volume +", 0xe2: "Mudo", 0x183: "Player de midia", 0x223: "Navegador: inicio",
-               0x227: "Navegador: atualizar", 0x224: "Navegador: voltar", 0x225: "Navegador: avancar",
-               0x221: "Navegador: busca", 0x194: "Explorador de arquivos", 0x192: "Calculadora", 0x18a: "E-mail"}
+MIDIA_NOMES = {0xcd: "Play/Pause", 0xb7: T("Parar"), 0xb6: T("Faixa anterior"), 0xb5: T("Proxima faixa"),
+               0xea: "Volume -", 0xe9: "Volume +", 0xe2: T("Mudo"), 0x183: T("Player de midia"), 0x223: T("Navegador: inicio"),
+               0x227: T("Navegador: atualizar"), 0x224: T("Navegador: voltar"), 0x225: T("Navegador: avancar"),
+               0x221: T("Navegador: busca"), 0x194: T("Explorador de arquivos"), 0x192: T("Calculadora"), 0x18a: "E-mail"}
 
 
 def descrever_codigo(c):
     c = tuple(int(x) & 0xFF for x in c)
     if c == CODIGO_NENHUMA:
-        return "Nenhuma (desativada)"
+        return T("Nenhuma (desativada)")
     t, a, b = c
     if t == 0x02 and a == 0x02:
-        return "Tecla %s" % HID_NOMES.get(b, "HID 0x%02X" % b)
+        return T("Tecla %s") % HID_NOMES.get(b, "HID 0x%02X" % b)
     if t == 0x03:
         u = a | (b << 8)
-        return "Midia: %s" % MIDIA_NOMES.get(u, "0x%03X" % u)
+        return T("Midia: %s") % MIDIA_NOMES.get(u, "0x%03X" % u)
     if t == 0x05:
         return "Fn"
-    return "Codigo especial %02X %02X %02X" % c
+    return T("Codigo especial %02X %02X %02X") % c
 
 
 def funcoes_teclas():
     """Lista (rotulo, codigo) para o menu 'Mudar para'."""
-    f = [("Nenhuma (desativar a tecla)", CODIGO_NENHUMA)]
-    f += [("F%d (para macro do app)" % n, (0x02, 0x02, 0x68 + n - 13)) for n in range(13, 25)]
-    f += [("Midia: %s" % v, (0x03, k & 0xFF, k >> 8)) for k, v in MIDIA_NOMES.items()]
-    f += [("Tecla %s" % HID_NOMES[u], (0x02, 0x02, u)) for u in sorted(HID_NOMES)]
+    f = [(T("Nenhuma (desativar a tecla)"), CODIGO_NENHUMA)]
+    f += [(T("F%d (para macro do app)") % n, (0x02, 0x02, 0x68 + n - 13)) for n in range(13, 25)]
+    f += [(T("Midia: %s") % v, (0x03, k & 0xFF, k >> 8)) for k, v in MIDIA_NOMES.items()]
+    f += [(T("Tecla %s") % HID_NOMES[u], (0x02, 0x02, u)) for u in sorted(HID_NOMES)]
     return f
 
 
@@ -1159,9 +1496,9 @@ def pacotes_keymap(profile, codigos):
 # ---------------------------------------------------------------------------
 VK_F13 = 0x7C
 TECLAS_MACRO = ["F%d" % n for n in range(13, 25)]
-TIPOS_MACRO = {"nada": "Nada (so o evento no HA)", "texto": "Digitar um texto", "atalho": "Atalho de teclas",
-               "abrir": "Abrir programa, pasta ou site", "perfil": "Trocar o perfil dos teclados",
-               "padrao": "Aplicar um padrao de cores"}
+TIPOS_MACRO = {"nada": T("Nada (so o evento no HA)"), "texto": T("Digitar um texto"), "atalho": T("Atalho de teclas"),
+               "abrir": T("Abrir programa, pasta ou site"), "perfil": T("Trocar o perfil dos teclados"),
+               "padrao": T("Aplicar um padrao de cores")}
 _VK_NOMES = {"ctrl": 0x11, "control": 0x11, "shift": 0x10, "alt": 0x12, "win": 0x5B, "windows": 0x5B,
              "enter": 0x0D, "esc": 0x1B, "tab": 0x09, "espaco": 0x20, "space": 0x20, "backspace": 0x08,
              "delete": 0x2E, "del": 0x2E, "insert": 0x2D, "home": 0x24, "end": 0x23, "pgup": 0x21, "pgdn": 0x22,
@@ -1181,10 +1518,10 @@ def vk_nome(vk):
         return chr(vk)
     if 0x60 <= vk <= 0x69:
         return "NUM%d" % (vk - 0x60)
-    return {0xA0: "SHIFT esq", 0xA1: "SHIFT dir", 0xA2: "CTRL esq", 0xA3: "CTRL dir", 0xA4: "ALT esq",
-            0xA5: "ALT dir / AltGr", 0x5C: "WIN dir", 0x5D: "MENU", 0xB2: "PARAR MIDIA", 0xB6: "EMAIL",
-            0xB7: "MEU COMPUTADOR", 0xA6: "NAVEGADOR VOLTAR", 0xA7: "NAVEGADOR AVANCAR", 0xAC: "NAVEGADOR INICIO",
-            0xC1: "ABNT /?", 0xC2: "ABNT NUM .", 0xBA: "OEM_1 (; ou Ç)", 0xBF: "OEM_2", 0xC0: "OEM_3",
+    return {0xA0: T("SHIFT esq"), 0xA1: T("SHIFT dir"), 0xA2: T("CTRL esq"), 0xA3: T("CTRL dir"), 0xA4: T("ALT esq"),
+            0xA5: T("ALT dir / AltGr"), 0x5C: T("WIN dir"), 0x5D: "MENU", 0xB2: T("PARAR MIDIA"), 0xB6: "EMAIL",
+            0xB7: T("MEU COMPUTADOR"), 0xA6: T("NAVEGADOR VOLTAR"), 0xA7: T("NAVEGADOR AVANCAR"), 0xAC: T("NAVEGADOR INICIO"),
+            0xC1: "ABNT /?", 0xC2: "ABNT NUM .", 0xBA: T("OEM_1 (; ou Ç)"), 0xBF: "OEM_2", 0xC0: "OEM_3",
             0xDB: "OEM_4", 0xDC: "OEM_5", 0xDD: "OEM_6", 0xDE: "OEM_7", 0xE2: "OEM_102 (\\)",
             0xBB: "=", 0xBC: ",", 0xBD: "-", 0xBE: "."}.get(vk, "VK 0x%02X" % vk)
 
@@ -1198,7 +1535,7 @@ def interpretar_atalho(texto):
         elif len(p) == 1 and (p.isalnum()):
             vks.append(ord(p.upper()))
         else:
-            raise ValueError("tecla desconhecida no atalho: %s" % p)
+            raise ValueError(T("tecla desconhecida no atalho: %s") % p)
     return vks
 
 
@@ -1307,7 +1644,7 @@ class GanchoTeclado:
         self._proc = PROC(proc)
         h = user32.SetWindowsHookExW(13, self._proc, kernel32.GetModuleHandleW(None), 0)
         if not h:
-            self.log("Gancho de teclado: nao consegui instalar (erro %d)" % kernel32.GetLastError())
+            self.log(T("Gancho de teclado: nao consegui instalar (erro %d)") % kernel32.GetLastError())
             self.thread = None
             return
         msg = wintypes.MSG()
@@ -1358,7 +1695,7 @@ class Macros:
             try:
                 fn(tecla, rotulo)
             except Exception as e:
-                self.log("  macro %s: aviso ao HA falhou: %s" % (tecla, e))
+                self.log(T("  macro %s: aviso ao HA falhou: %s") % (tecla, e))
         tipo, valor = m.get("tipo", "nada"), m.get("valor", "")
         try:
             if tipo == "texto" and valor:
@@ -1374,7 +1711,7 @@ class Macros:
             if tipo != "nada":
                 self.log("Macro %s (%s): %s" % (rotulo, tecla, TIPOS_MACRO.get(tipo, tipo)))
         except Exception as e:
-            self.log("  ERRO na macro %s: %s" % (rotulo, e))
+            self.log(T("  ERRO na macro %s: %s") % (rotulo, e))
 
 
 # ---------------------------------------------------------------------------
@@ -1466,8 +1803,12 @@ class Nucleo:
         return meus + [dict(p, pronto=True) for p in PADROES_PRONTOS if p["nome"] not in nomes]
 
     def padrao(self, nome):
-        for p in self.todos_padroes():
+        todos = self.todos_padroes()
+        for p in todos:
             if p["nome"] == nome:
+                return p
+        for p in todos:
+            if T(p["nome"]) == nome:
                 return p
         return None
 
@@ -1521,7 +1862,7 @@ class Nucleo:
         with self.trava:
             for p in perfis:
                 enviar(teclado["path"], pacotes_keymap(int(p), codigos), self.log, espera_ms=100)
-        self.log("  funcoes de %d tecla(s) gravadas no(s) perfil(is) %s" % (len(codigos), ", ".join(map(str, perfis))))
+        self.log(T("  funcoes de %d tecla(s) gravadas no(s) perfil(is) %s") % (len(codigos), ", ".join(map(str, perfis))))
 
     def teclados_na_mesa(self):
         """Teclados sonix na ordem da mesa (a mesma do painel), com o desenho de cada um."""
@@ -1535,7 +1876,8 @@ class Nucleo:
         """Gera o padrao e grava nos teclados, no perfil ativo (ou no perfil dado)."""
         p = self.padrao(nome)
         if not p:
-            raise ValueError("padrao '%s' nao encontrado" % nome)
+            raise ValueError(T("padrao '%s' nao encontrado") % nome)
+        nome = p["nome"]
         tecs = self.teclados_na_mesa()
         cores = gerar_padrao(p, [(t["chave"], layout_do(t, self.config(t))) for t in tecs])
         n = 0
@@ -1620,7 +1962,7 @@ class Nucleo:
                     self.salvos[t["chave"]] = novo
                     lidos.append(t["chave"])
                 except Exception as e:
-                    self.log("  nao consegui ler o estado de um teclado: %s" % e)
+                    self.log(T("  nao consegui ler o estado de um teclado: %s") % e)
             if lidos:
                 salvar_config(self.salvos)
         for ch in lidos:
@@ -1650,7 +1992,7 @@ class Nucleo:
             for campo in ("nome", "ordem_cor", "brilho_max"):
                 atual[campo] = cfg.get(campo, atual.get(campo))
             salvar_config(self.salvos)
-        self.log("  perfil %d gravado (o teclado continua no perfil %d)" % (p, ativo))
+        self.log(T("  perfil %d gravado (o teclado continua no perfil %d)") % (p, ativo))
         self._avisar(teclado["chave"], origem)
         return True
 
@@ -1752,7 +2094,7 @@ class Nucleo:
         configuracao gravada nesse perfil de cada um, para a janela e o HA."""
         perfil = int(perfil)
         if perfil not in PROFILE_BASE:
-            self.log("Perfil %d nao existe nos dois teclados (so 1 a 3) - nao espelhado." % perfil)
+            self.log(T("Perfil %d nao existe nos dois teclados (so 1 a 3) - nao espelhado.") % perfil)
             return False
         mudados = []
         with self.trava:
@@ -1769,11 +2111,11 @@ class Nucleo:
                     self.salvos[t["chave"]] = novo
                     mudados.append(t["chave"])
                 except Exception as e:
-                    self.log("  ERRO ao mudar perfil de '%s': %s" % (cfg.get("nome") or t["chave"], e))
+                    self.log(T("  ERRO ao mudar perfil de '%s': %s") % (cfg.get("nome") or t["chave"], e))
             salvar_config(self.salvos)
         for ch in mudados:
             self._avisar(ch, origem)
-        self.log("Perfil %d ativo em %d teclado(s)." % (perfil, len(mudados)))
+        self.log(T("Perfil %d ativo em %d teclado(s).") % (perfil, len(mudados)))
         return True
 
     def sincronizar(self):
@@ -1785,11 +2127,11 @@ class Nucleo:
             alvos = [t for t in self.teclados if t["tipo"] == "sonix"]
             alvos = [t for t in alvos if self.config(t).get("ligado", True)]
             if len(alvos) < 1:
-                self.log("Sincronizar: nenhum teclado ligado.")
+                self.log(T("Sincronizar: nenhum teclado ligado."))
                 return False
             velocs = {self.config(t).get("velocidade") for t in alvos}
             if len(velocs) > 1:
-                self.log("Sincronizar: as velocidades estao diferentes - os efeitos vao se separar de novo.")
+                self.log(T("Sincronizar: as velocidades estao diferentes - os efeitos vao se separar de novo."))
             for t in alvos:
                 p = int(self.config(t).get("profile", 1))
                 enviar(t["path"], pacotes_modo(p, "Desligado"), lambda *_: None)
@@ -1827,8 +2169,8 @@ class Nucleo:
             for f in fios:
                 f.join(10)
         for e in erros:
-            self.log("  ERRO ao sincronizar %s" % e)
-        self.log("Efeitos sincronizados (%d teclados)." % len(alvos) if not erros else "Sincronizacao com erros.")
+            self.log(T("  ERRO ao sincronizar %s") % e)
+        self.log(T("Efeitos sincronizados (%d teclados).") % len(alvos) if not erros else T("Sincronizacao com erros."))
         return not erros
 
     def _avisar(self, chave, origem):
@@ -1836,7 +2178,7 @@ class Nucleo:
             try:
                 f(chave, origem)
             except Exception as e:
-                self.log("  aviso: %s" % e)
+                self.log(T("  aviso: %s") % e)
 
 
 BLOQUEIO_PADRAO = {"ativo": False, "perfil_desbloqueado": 1, "perfil_bloqueado": 2, "no_desligar": True}
@@ -1934,7 +2276,7 @@ class MonitorDesligamento:
         try:
             self.ao_desligar()
         except Exception as e:
-            self.log("Desligamento: erro (%s)" % e)
+            self.log(T("Desligamento: erro (%s)") % e)
 
     def _laco(self):
         import ctypes
@@ -1975,12 +2317,12 @@ class MonitorDesligamento:
         wc.hInstance = inst
         wc.lpszClassName = "RedragonDuoDesligamento"
         if not user32.RegisterClassW(ctypes.byref(wc)):
-            self.log("Desligamento: nao consegui registrar a janela de aviso.")
+            self.log(T("Desligamento: nao consegui registrar a janela de aviso."))
             return
         hwnd = user32.CreateWindowExW(0, "RedragonDuoDesligamento", "RedragonDuo", 0,
                                       0, 0, 0, 0, None, None, inst, None)
         if not hwnd:
-            self.log("Desligamento: nao consegui criar a janela de aviso.")
+            self.log(T("Desligamento: nao consegui criar a janela de aviso."))
             return
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
@@ -2020,7 +2362,7 @@ class MonitorBloqueio:
             try:
                 self.verificar()
             except Exception as e:
-                self.log("Bloqueio do Windows: erro (%s)" % e)
+                self.log(T("Bloqueio do Windows: erro (%s)") % e)
 
     def verificar(self):
         b = self.detector()
@@ -2041,7 +2383,7 @@ class MonitorBloqueio:
             return
         self.ultimo = b
         perfil = int(c["perfil_bloqueado"] if b else c["perfil_desbloqueado"])
-        self.log("Windows %s -> perfil %d" % ("bloqueado" if b else "desbloqueado", perfil))
+        self.log(T("Windows %s -> perfil %d") % (T("bloqueado") if b else T("desbloqueado"), perfil))
         self.n.mudar_perfil(perfil, origem="bloqueio")
 
 
@@ -2077,7 +2419,7 @@ class Espelho:
             except Exception as e:
                 self.falhas += 1
                 if self.falhas == 5:
-                    self.log("Espelho de perfil: erro ao ler o teclado (%s)" % e)
+                    self.log(T("Espelho de perfil: erro ao ler o teclado (%s)") % e)
 
     def verificar(self):
         ch = self.mestre()
@@ -2092,7 +2434,7 @@ class Espelho:
         if p is None:
             self.falhas += 1
             if self.falhas == 5:
-                self.log("Espelho de perfil: o teclado nao respondeu a leitura do perfil.")
+                self.log(T("Espelho de perfil: o teclado nao respondeu a leitura do perfil."))
             return
         self.falhas = 0
         if p == self.ultimo:
@@ -2100,9 +2442,9 @@ class Espelho:
         self.ultimo = p
         nome = self.n.config(t).get("nome") or "mestre"
         if p not in PROFILE_BASE:
-            self.log("Perfil %d no '%s': o outro teclado so tem 3 perfis - nao espelhado." % (p, nome))
+            self.log(T("Perfil %d no '%s': o outro teclado so tem 3 perfis - nao espelhado.") % (p, nome))
             return
-        self.log("Perfil %d no '%s' -> espelhando nos outros." % (p, nome))
+        self.log(T("Perfil %d no '%s' -> espelhando nos outros.") % (p, nome))
         self.n.mudar_perfil(p, origem="perfil", ja_esta={ch})
 
 
@@ -2205,7 +2547,7 @@ def estado_ha(cfg):
         "brightness": brilho_para_ha(int(cfg.get("brilho", 5)), cfg.get("brilho_max", BRILHO_MAX)),
         "color_mode": "rgb",
         "color": {"r": r, "g": g, "b": b},
-        "effect": cfg.get("modo", "Cor fixa") if cfg.get("modo") in EFEITOS_HA else "Cor fixa",
+        "effect": T(cfg.get("modo", "Cor fixa") if cfg.get("modo") in EFEITOS_HA else "Cor fixa"),
     }
     return est
 
@@ -2217,8 +2559,8 @@ def aplicar_comando_ha(cfg, cmd):
         c = cmd["color"]
         novo["cor"] = "#%02x%02x%02x" % (int(c.get("r", 0)), int(c.get("g", 0)), int(c.get("b", 0)))
         novo["arcoiris"] = False
-    if "effect" in cmd and cmd["effect"] in EFEITOS_HA:
-        novo["modo"] = cmd["effect"]
+    if "effect" in cmd and T_volta(cmd["effect"], EFEITOS_HA) in EFEITOS_HA:
+        novo["modo"] = T_volta(cmd["effect"], EFEITOS_HA)
     if "brightness" in cmd:
         nivel = brilho_do_ha(cmd["brightness"], novo.get("brilho_max", BRILHO_MAX))
         if nivel == 0:
@@ -2310,15 +2652,15 @@ class Ponte:
         c = self._c()
         pre = c["prefixo_discovery"].strip("/") or "homeassistant"
         ev = {
-            "name": "Tecla de macro",
+            "name": T("Tecla de macro"),
             "unique_id": "redragonduo_grupo_macro",
             "state_topic": self.t_macro(),
             "event_types": TECLAS_MACRO,
             "icon": "mdi:gesture-tap-button",
             "availability": [{"topic": self.t_status(), "payload_available": "online",
                               "payload_not_available": "offline"}],
-            "device": {"identifiers": ["redragonduo_grupo"], "name": "Teclados", "manufacturer": "Redragon",
-                       "model": "Grupo (todos os teclados)", "sw_version": "%s %s" % (APP_NAME, APP_VERSION)},
+            "device": {"identifiers": ["redragonduo_grupo"], "name": T("Teclados"), "manufacturer": "Redragon",
+                       "model": T("Grupo (todos os teclados)"), "sw_version": "%s %s" % (APP_NAME, APP_VERSION)},
         }
         self.cli.publish("%s/event/redragonduo_grupo_macro/config" % pre, json.dumps(ev), qos=1, retain=True)
 
@@ -2331,9 +2673,9 @@ class Ponte:
             return
         c = self._c()
         pre = c["prefixo_discovery"].strip("/") or "homeassistant"
-        nomes = [p["nome"] for p in self.n.todos_padroes()]
+        nomes = [T(p["nome"]) for p in self.n.todos_padroes()]
         sel = {
-            "name": "Padrao de cores",
+            "name": T("Padrao de cores"),
             "unique_id": "redragonduo_grupo_padrao",
             "command_topic": self.t_padrao("set"),
             "state_topic": self.t_padrao("state"),
@@ -2341,8 +2683,8 @@ class Ponte:
             "icon": "mdi:palette",
             "availability": [{"topic": self.t_status(), "payload_available": "online",
                               "payload_not_available": "offline"}],
-            "device": {"identifiers": ["redragonduo_grupo"], "name": "Teclados", "manufacturer": "Redragon",
-                       "model": "Grupo (todos os teclados)", "sw_version": "%s %s" % (APP_NAME, APP_VERSION)},
+            "device": {"identifiers": ["redragonduo_grupo"], "name": T("Teclados"), "manufacturer": "Redragon",
+                       "model": T("Grupo (todos os teclados)"), "sw_version": "%s %s" % (APP_NAME, APP_VERSION)},
         }
         self.cli.publish("%s/select/redragonduo_grupo_padrao/config" % pre, json.dumps(sel), qos=1, retain=True)
         self.cli.subscribe(self.t_padrao("set"), qos=1)
@@ -2353,7 +2695,7 @@ class Ponte:
             return
         atual = self.n.salvos.get("_padrao_atual", "")
         if atual and self.n.padrao(atual):
-            self.cli.publish(self.t_padrao("state"), atual, qos=1, retain=True)
+            self.cli.publish(self.t_padrao("state"), T(atual), qos=1, retain=True)
 
     def t_bloq(self, campo, sufixo):
         return "%s/grupo/bloqueio/%s/%s" % (self._base(), campo, sufixo)
@@ -2380,11 +2722,11 @@ class Ponte:
         """Sensor 'Estado do PC': Bloqueado / Desbloqueado."""
         self.pc_bloqueado = bloqueado
         if self.cli and self.conectado and bloqueado is not None:
-            self.cli.publish(self.t_estado_pc(), "Bloqueado" if bloqueado else "Desbloqueado", qos=1, retain=True)
+            self.cli.publish(self.t_estado_pc(), T("Bloqueado") if bloqueado else T("Desbloqueado"), qos=1, retain=True)
 
     def _entidade_velocidade(self, tid, unico, disp, disponib):
         return {
-            "name": "Velocidade",
+            "name": T("Velocidade"),
             "unique_id": unico,
             "command_topic": self.t_veloc(tid, "set"),
             "state_topic": self.t_veloc(tid, "state"),
@@ -2408,7 +2750,7 @@ class Ponte:
     def iniciar(self):
         c = self._c()
         if not c["ativo"] or not c["host"]:
-            self.log("MQTT desativado (configure em 'MQTT / HA...').")
+            self.log(T("MQTT desativado (configure em 'MQTT / HA...')."))
             return False
         import socket
         cid = "redragonduo-%s" % socket.gethostname()
@@ -2429,7 +2771,7 @@ class Ponte:
             pass
         self.cli = cli
         self._parar.clear()
-        self.log("MQTT: conectando em %s:%s..." % (c["host"], c["porta"]))
+        self.log(T("MQTT: conectando em %s:%s...") % (c["host"], c["porta"]))
         cli.connect_async(c["host"], int(c["porta"]), keepalive=60)
         cli.loop_start()
         self._agendar_varredura()
@@ -2464,12 +2806,12 @@ class Ponte:
 
     def _on_connect(self, client, userdata, flags, rc, properties=None):
         if self._falhou(rc):
-            self.log("MQTT: conexao recusada (%s)" % rc)
+            self.log(T("MQTT: conexao recusada (%s)") % rc)
             self.conectado = False
             self._status()
             return
         self.conectado = True
-        self.log("MQTT: conectado")
+        self.log(T("MQTT: conectado"))
         self.anunciados.clear()
         client.publish(self.t_status(), "online", qos=1, retain=True)
         self.anunciar_todos()
@@ -2477,7 +2819,7 @@ class Ponte:
 
     def _on_disconnect(self, client, userdata, *args):
         if self.conectado:
-            self.log("MQTT: desconectado (vai tentar de novo)")
+            self.log(T("MQTT: desconectado (vai tentar de novo)"))
         self.conectado = False
         self._status()
 
@@ -2498,9 +2840,9 @@ class Ponte:
         pre = c["prefixo_discovery"].strip("/") or "homeassistant"
         disp = {
             "identifiers": ["redragonduo_grupo"],
-            "name": "Teclados",
+            "name": T("Teclados"),
             "manufacturer": "Redragon",
-            "model": "Grupo (todos os teclados)",
+            "model": T("Grupo (todos os teclados)"),
             "sw_version": "%s %s" % (APP_NAME, APP_VERSION),
         }
         luz = {
@@ -2515,12 +2857,12 @@ class Ponte:
             "brightness": True,
             "brightness_scale": 255,
             "effect": True,
-            "effect_list": EFEITOS_HA,
+            "effect_list": [T(m) for m in EFEITOS_HA],
             "icon": "mdi:keyboard-variant",
             "device": disp,
         }
         arco = {
-            "name": "Multicolorido",
+            "name": T("Multicolorido"),
             "unique_id": "redragonduo_grupo_arcoiris",
             "command_topic": self.t_grupo_arco_cmd(),
             "state_topic": self.t_grupo_arco_estado(),
@@ -2532,7 +2874,7 @@ class Ponte:
         self.cli.publish("%s/switch/redragonduo_grupo_arcoiris/config" % pre, json.dumps(arco),
                          qos=1, retain=True)
         botao = {
-            "name": "Sincronizar efeitos",
+            "name": T("Sincronizar efeitos"),
             "unique_id": "redragonduo_grupo_sincronizar",
             "command_topic": self.t_grupo_sync_cmd(),
             "payload_press": "PRESS",
@@ -2548,7 +2890,7 @@ class Ponte:
                          json.dumps(self._entidade_velocidade("grupo", "redragonduo_grupo_velocidade",
                                                               disp, luz["availability"])), qos=1, retain=True)
         perfil = {
-            "name": "Perfil",
+            "name": T("Perfil"),
             "unique_id": "redragonduo_grupo_perfil",
             "command_topic": self.t_grupo_perfil("set"),
             "state_topic": self.t_grupo_perfil("state"),
@@ -2563,11 +2905,11 @@ class Ponte:
         self.cli.subscribe(self.t_veloc("grupo", "set"), qos=1)
         self.cli.subscribe(self.t_grupo_perfil("set"), qos=1)
         sensor = {
-            "name": "Estado do PC",
+            "name": T("Estado do PC"),
             "unique_id": "redragonduo_grupo_estado_pc",
             "state_topic": self.t_estado_pc(),
             "device_class": "enum",
-            "options": ["Desbloqueado", "Bloqueado"],
+            "options": [T("Desbloqueado"), T("Bloqueado")],
             "icon": "mdi:monitor-lock",
             "availability": luz["availability"],
             "device": disp,
@@ -2575,7 +2917,7 @@ class Ponte:
         self.cli.publish("%s/sensor/redragonduo_grupo_estado_pc/config" % pre, json.dumps(sensor),
                          qos=1, retain=True)
         troca = {
-            "name": "Trocar perfil ao bloquear",
+            "name": T("Trocar perfil ao bloquear"),
             "unique_id": "redragonduo_grupo_bloqueio_ativo",
             "command_topic": self.t_bloq("ativo", "set"),
             "state_topic": self.t_bloq("ativo", "state"),
@@ -2586,7 +2928,7 @@ class Ponte:
         self.cli.publish("%s/switch/redragonduo_grupo_bloqueio_ativo/config" % pre, json.dumps(troca),
                          qos=1, retain=True)
         desl = {
-            "name": "Perfil bloqueado ao desligar",
+            "name": T("Perfil bloqueado ao desligar"),
             "unique_id": "redragonduo_grupo_bloqueio_no_desligar",
             "command_topic": self.t_bloq("no_desligar", "set"),
             "state_topic": self.t_bloq("no_desligar", "state"),
@@ -2596,8 +2938,8 @@ class Ponte:
         }
         self.cli.publish("%s/switch/redragonduo_grupo_bloqueio_no_desligar/config" % pre, json.dumps(desl),
                          qos=1, retain=True)
-        for campo, nome, icone in (("perfil_bloqueado", "Perfil bloqueado", "mdi:lock"),
-                                   ("perfil_desbloqueado", "Perfil desbloqueado", "mdi:lock-open-variant")):
+        for campo, nome, icone in (("perfil_bloqueado", T("Perfil bloqueado"), "mdi:lock"),
+                                   ("perfil_desbloqueado", T("Perfil desbloqueado"), "mdi:lock-open-variant")):
             sel = {
                 "name": nome,
                 "unique_id": "redragonduo_grupo_%s" % campo,
@@ -2652,7 +2994,7 @@ class Ponte:
         c = self._c()
         tid = id_teclado(t["chave"])
         cfg = self.n.config(t)
-        nome = cfg.get("nome") or "Teclado %s" % tid[:4]
+        nome = cfg.get("nome") or T("Teclado %s") % tid[:4]
         disp = {
             "identifiers": ["redragonduo_%s" % tid],
             "name": nome,
@@ -2673,12 +3015,12 @@ class Ponte:
             "brightness": True,
             "brightness_scale": 255,
             "effect": True,
-            "effect_list": EFEITOS_HA,
+            "effect_list": [T(m) for m in EFEITOS_HA],
             "icon": "mdi:keyboard",
             "device": disp,
         }
         arco = {
-            "name": "Multicolorido",
+            "name": T("Multicolorido"),
             "unique_id": "redragonduo_%s_arcoiris" % tid,
             "command_topic": self.t_arco_cmd(tid),
             "state_topic": self.t_arco_estado(tid),
@@ -2698,7 +3040,7 @@ class Ponte:
         self.cli.subscribe(self.t_veloc(tid, "set"), qos=1)
         self.publicar_estado(t)
         if t["chave"] not in self.anunciados:
-            self.log("MQTT: '%s' anunciado no HA" % nome)
+            self.log(T("MQTT: '%s' anunciado no HA") % nome)
         self.anunciados.add(t["chave"])
 
     def publicar_estado(self, t):
@@ -2721,37 +3063,37 @@ class Ponte:
         try:
             self._tratar(msg.topic, msg.payload.decode("utf-8", "replace"))
         except Exception as e:
-            self.log("MQTT: erro ao tratar %s: %s" % (msg.topic, e))
+            self.log(T("MQTT: erro ao tratar %s: %s") % (msg.topic, e))
 
     def _tratar(self, topico, payload):
         if topico == self.t_grupo_cmd():
             cmd = json.loads(payload)
-            self.log("HA -> Teclados (todos): %s" % payload)
+            self.log(T("HA -> Teclados (todos): %s") % payload)
             for t in self._teclados_mqtt():
                 try:
                     self.n.aplicar(t, aplicar_comando_ha(self.n.config(t), cmd), origem="mqtt")
                 except Exception as e:
-                    self.log("  ERRO em '%s': %s" % (self.n.config(t).get("nome") or t["chave"], e))
+                    self.log(T("  ERRO em '%s': %s") % (self.n.config(t).get("nome") or t["chave"], e))
             return
         if topico == self.t_veloc("grupo", "set"):
             v = max(VELOC_MIN, min(VELOC_MAX, int(round(float(payload)))))
-            self.log("HA -> Teclados (todos): velocidade %d" % v)
+            self.log(T("HA -> Teclados (todos): velocidade %d") % v)
             for t in self._teclados_mqtt():
                 novo = dict(self.n.config(t))
                 novo["velocidade"] = v
                 try:
                     self.n.aplicar(t, novo, origem="mqtt")
                 except Exception as e:
-                    self.log("  ERRO em '%s': %s" % (novo.get("nome") or t["chave"], e))
+                    self.log(T("  ERRO em '%s': %s") % (novo.get("nome") or t["chave"], e))
             return
         if topico == self.t_padrao("set"):
             nome = payload.strip()
-            self.log("HA -> Teclados: padrao de cores '%s'" % nome)
+            self.log(T("HA -> Teclados: padrao de cores '%s'") % nome)
             n = self.n.aplicar_padrao(nome, origem="mqtt")
-            self.log("  padrao '%s' gravado (%d teclas)" % (nome, n))
+            self.log(T("  padrao '%s' gravado (%d teclas)") % (nome, n))
             return
         if topico == self.t_grupo_perfil("set"):
-            self.log("HA -> Teclados (todos): perfil %s" % payload.strip())
+            self.log(T("HA -> Teclados (todos): perfil %s") % payload.strip())
             self.n.mudar_perfil(int(payload.strip()), origem="mqtt")
             return
         for campo in self.CAMPOS_BLOQUEIO:
@@ -2765,18 +3107,18 @@ class Ponte:
                         c[campo] = max(1, min(3, int(valor)))
                     self.n.salvos["_bloqueio"] = c
                     self.n.salvar()
-                self.log("HA -> automacao de bloqueio: %s = %s" % (campo, valor))
+                self.log(T("HA -> automacao de bloqueio: %s = %s") % (campo, valor))
                 self.publicar_bloqueio()
                 if self.ao_mudar_bloqueio:
                     self.ao_mudar_bloqueio()
                 return
         if topico == self.t_grupo_sync_cmd():
-            self.log("HA -> Teclados: sincronizar efeitos")
+            self.log(T("HA -> Teclados: sincronizar efeitos"))
             self.n.sincronizar()
             return
         if topico == self.t_grupo_arco_cmd():
             ligar = payload.strip().upper() == "ON"
-            self.log("HA -> Teclados (todos): multicolorido %s" % payload.strip())
+            self.log(T("HA -> Teclados (todos): multicolorido %s") % payload.strip())
             for t in self._teclados_mqtt():
                 novo = dict(self.n.config(t))
                 novo["arcoiris"] = ligar
@@ -2784,7 +3126,7 @@ class Ponte:
                 try:
                     self.n.aplicar(t, novo, origem="mqtt")
                 except Exception as e:
-                    self.log("  ERRO em '%s': %s" % (novo.get("nome") or t["chave"], e))
+                    self.log(T("  ERRO em '%s': %s") % (novo.get("nome") or t["chave"], e))
             return
         for t in self._teclados_mqtt():
             tid = id_teclado(t["chave"])
@@ -2797,14 +3139,14 @@ class Ponte:
             if topico == self.t_veloc(tid, "set"):
                 novo = dict(self.n.config(t))
                 novo["velocidade"] = max(VELOC_MIN, min(VELOC_MAX, int(round(float(payload)))))
-                self.log("HA -> '%s': velocidade %d" % (novo.get("nome") or tid, novo["velocidade"]))
+                self.log(T("HA -> '%s': velocidade %d") % (novo.get("nome") or tid, novo["velocidade"]))
                 self.n.aplicar(t, novo, origem="mqtt")
                 return
             if topico == self.t_arco_cmd(tid):
                 novo = dict(self.n.config(t))
                 novo["arcoiris"] = payload.strip().upper() == "ON"
                 novo["ligado"] = True
-                self.log("HA -> '%s': multicolorido %s" % (novo.get("nome") or tid, payload.strip()))
+                self.log(T("HA -> '%s': multicolorido %s") % (novo.get("nome") or tid, payload.strip()))
                 self.n.aplicar(t, novo, origem="mqtt")
                 return
 
@@ -2826,7 +3168,7 @@ class Ponte:
                     self.anunciar(t)
                 self.publicar_estado_grupo()
         except Exception as e:
-            self.log("MQTT: varredura falhou: %s" % e)
+            self.log(T("MQTT: varredura falhou: %s") % e)
         self._agendar_varredura()
 
 
@@ -2917,7 +3259,7 @@ def gui(iniciar_oculto=False):
         if not c["no_desligar"]:
             return
         n = nucleo.ativar_perfil_rapido(c["perfil_bloqueado"])
-        log("Windows desligando: perfil %d ativado em %d teclado(s)." % (c["perfil_bloqueado"], n))
+        log(T("Windows desligando: perfil %d ativado em %d teclado(s).") % (c["perfil_bloqueado"], n))
 
     desligamento = MonitorDesligamento(ao_desligar_windows, log=log)
     ponte.ao_mudar_bloqueio = monitor.reiniciar
@@ -2937,7 +3279,7 @@ def gui(iniciar_oculto=False):
     status_bar = ttk.Frame(root, padding=(4, 3))
     status_bar.pack(side="bottom", fill="x")
     ttk.Separator(root).pack(side="bottom", fill="x")
-    rodape = ttk.LabelFrame(root, text=" Registro ", padding=(6, 4))
+    rodape = ttk.LabelFrame(root, text=T(" Registro "), padding=(6, 4))
     rodape.pack(side="bottom", fill="x", padx=10, pady=(0, 8))
     corpo = ttk.Frame(root, padding=(6, 8))
     corpo.pack(fill="both", expand=True)
@@ -2954,7 +3296,7 @@ def gui(iniciar_oculto=False):
         log_box.see("end")
         log_box.configure(state="disabled")
 
-    var_status = tk.StringVar(value="MQTT: desligado")
+    var_status = tk.StringVar(value=T("MQTT: desligado"))
     lbl_status = None  # criado mais abaixo
 
     # ------------------------------------------------------------------ ordem dos paineis
@@ -2992,7 +3334,7 @@ def gui(iniciar_oculto=False):
             self.t = teclado
             cfg = nucleo.config(teclado)
             if not cfg["nome"]:
-                cfg["nome"] = "Teclado %d" % indice
+                cfg["nome"] = T("Teclado %d") % indice
             self.var_nome = tk.StringVar()
             self.var_modo = tk.StringVar()
             self.var_cor = tk.StringVar()
@@ -3011,45 +3353,45 @@ def gui(iniciar_oculto=False):
             self.frame = f
 
             r = 0
-            ttk.Label(f, text="Nome:").grid(row=r, column=0, sticky="w")
+            ttk.Label(f, text=T("Nome:")).grid(row=r, column=0, sticky="w")
             ttk.Entry(f, textvariable=self.var_nome, width=22).grid(row=r, column=1, columnspan=2, sticky="we")
             r += 1
             info = "%04X:%04X  %s" % (teclado["vid"], teclado["pid"], teclado["produto"] or "")
             ttk.Label(f, text=info, foreground="#666").grid(row=r, column=0, columnspan=2, sticky="w")
-            ttk.Checkbutton(f, text="Ligado", variable=self.var_ligado).grid(row=r, column=2, sticky="e")
+            ttk.Checkbutton(f, text=T("Ligado"), variable=self.var_ligado).grid(row=r, column=2, sticky="e")
             r += 1
-            ttk.Label(f, text="Efeito:").grid(row=r, column=0, sticky="w", pady=(6, 0))
-            ttk.Combobox(f, textvariable=self.var_modo, values=EFEITOS_HA, state="readonly",
+            ttk.Label(f, text=T("Efeito:")).grid(row=r, column=0, sticky="w", pady=(6, 0))
+            ttk.Combobox(f, textvariable=self.var_modo, values=[T(m) for m in EFEITOS_HA], state="readonly",
                          width=24).grid(row=r, column=1, columnspan=2, sticky="we", pady=(6, 0))
             r += 1
-            ttk.Label(f, text="Cor:").grid(row=r, column=0, sticky="w")
+            ttk.Label(f, text=T("Cor:")).grid(row=r, column=0, sticky="w")
             self.amostra = tk.Label(f, width=4, relief="sunken")
             self.amostra.grid(row=r, column=1, sticky="w")
-            ttk.Button(f, text="Escolher...", command=self.escolher_cor).grid(row=r, column=2, sticky="e")
+            ttk.Button(f, text=T("Escolher..."), command=self.escolher_cor).grid(row=r, column=2, sticky="e")
             r += 1
-            ttk.Checkbutton(f, text="Multicolorido (arco-iris)", variable=self.var_arco).grid(
+            ttk.Checkbutton(f, text=T("Multicolorido (arco-iris)"), variable=self.var_arco).grid(
                 row=r, column=0, columnspan=3, sticky="w")
             r += 1
-            ttk.Label(f, text="Brilho:").grid(row=r, column=0, sticky="w")
+            ttk.Label(f, text=T("Brilho:")).grid(row=r, column=0, sticky="w")
             self.escala_brilho = tk.Scale(f, from_=BRILHO_MIN, to=BRILHO_MAX, orient="horizontal",
                                           variable=self.var_brilho, showvalue=True)
             self.escala_brilho.grid(row=r, column=1, columnspan=2, sticky="we")
             r += 1
-            ttk.Label(f, text="Velocidade:").grid(row=r, column=0, sticky="w")
+            ttk.Label(f, text=T("Velocidade:")).grid(row=r, column=0, sticky="w")
             tk.Scale(f, from_=VELOC_MIN, to=VELOC_MAX, orient="horizontal", variable=self.var_veloc,
                      showvalue=True).grid(row=r, column=1, columnspan=2, sticky="we")
             r += 1
-            ttk.Label(f, text="Direcao:").grid(row=r, column=0, sticky="w")
-            ttk.Combobox(f, textvariable=self.var_dir, values=list(DIRECOES), state="readonly",
+            ttk.Label(f, text=T("Direcao:")).grid(row=r, column=0, sticky="w")
+            ttk.Combobox(f, textvariable=self.var_dir, values=[T(d) for d in DIRECOES], state="readonly",
                          width=10).grid(row=r, column=1, sticky="w")
             r += 1
-            ttk.Label(f, text="Perfil:").grid(row=r, column=0, sticky="w")
+            ttk.Label(f, text=T("Perfil:")).grid(row=r, column=0, sticky="w")
             pf = ttk.Frame(f)
             pf.grid(row=r, column=1, sticky="w")
             for n in (1, 2, 3):
                 ttk.Radiobutton(pf, text=str(n), value=n, variable=self.var_perfil, width=3,
                                 style="Toolbutton", command=self.ver_perfil).pack(side="left", padx=(0, 2))
-            ttk.Checkbutton(f, text="Ativar ao aplicar", variable=self.var_ativar,
+            ttk.Checkbutton(f, text=T("Ativar ao aplicar"), variable=self.var_ativar,
                             command=lambda: self.atualizar_mostrando()).grid(row=r, column=2, sticky="w")
             r += 1
             self.var_mostrando = tk.StringVar()
@@ -3058,29 +3400,29 @@ def gui(iniciar_oculto=False):
             r += 1
             af = ttk.Frame(f)
             af.grid(row=r, column=0, columnspan=3, sticky="we", pady=(6, 0))
-            ttk.Label(af, text="Ordem das cores:", foreground="#666").pack(side="left")
+            ttk.Label(af, text=T("Ordem das cores:"), foreground="#666").pack(side="left")
             ttk.Combobox(af, textvariable=self.var_ordem, values=ORDENS_COR, state="readonly",
                          width=5).pack(side="left", padx=(2, 10))
-            ttk.Label(af, text="Brilho max.:", foreground="#666").pack(side="left")
+            ttk.Label(af, text=T("Brilho max.:"), foreground="#666").pack(side="left")
             ttk.Spinbox(af, from_=1, to=BRILHO_MAX, textvariable=self.var_bmax, width=3, state="readonly",
                         command=self.mudar_bmax).pack(side="left", padx=2)
             r += 1
             bf = ttk.Frame(f)
             bf.grid(row=r, column=0, columnspan=3, sticky="we", pady=(8, 0))
-            ttk.Button(bf, text="Identificar", command=self.identificar).pack(side="left")
-            ttk.Button(bf, text="Aplicar", command=self.aplicar).pack(side="right")
+            ttk.Button(bf, text=T("Identificar"), command=self.identificar).pack(side="left")
+            ttk.Button(bf, text=T("Aplicar"), command=self.aplicar).pack(side="right")
             botoes_mover(bf, self)
             f.columnconfigure(1, weight=1)
             self.carregar(cfg)
 
         def carregar(self, cfg):
             self.var_nome.set(cfg["nome"])
-            self.var_modo.set(cfg["modo"] if cfg["modo"] in EFEITOS_HA else "Cor fixa")
+            self.var_modo.set(T(cfg["modo"] if cfg["modo"] in EFEITOS_HA else "Cor fixa"))
             self.var_cor.set(cfg["cor"])
             self.amostra.configure(bg=cfg["cor"])
             self.var_arco.set(cfg["arcoiris"])
             self.var_veloc.set(cfg["velocidade"])
-            self.var_dir.set(cfg["direcao"] if cfg["direcao"] in DIRECOES else "Padrao")
+            self.var_dir.set(T(cfg["direcao"] if cfg["direcao"] in DIRECOES else "Padrao"))
             self.var_perfil.set(cfg["profile"])
             self.var_ativar.set(cfg["ativar_perfil"])
             self.atualizar_mostrando()
@@ -3094,12 +3436,12 @@ def gui(iniciar_oculto=False):
             ativo = int(nucleo.config(self.t).get("profile", 1))
             p = int(self.var_perfil.get())
             if p == ativo:
-                self.var_mostrando.set("Mostrando o perfil %d (ativo no teclado)" % p)
+                self.var_mostrando.set(T("Mostrando o perfil %d (ativo no teclado)") % p)
                 self.lbl_mostrando.configure(foreground="#080")
             else:
-                acao = ("Aplicar grava e ativa o %d." % p) if self.var_ativar.get() else \
-                    ("Aplicar grava no %d sem trocar." % p)
-                self.var_mostrando.set("Mostrando o perfil %d - o teclado esta no %d. %s" % (p, ativo, acao))
+                acao = (T("Aplicar grava e ativa o %d.") % p) if self.var_ativar.get() else \
+                    (T("Aplicar grava no %d sem trocar.") % p)
+                self.var_mostrando.set(T("Mostrando o perfil %d - o teclado esta no %d. %s") % (p, ativo, acao))
                 self.lbl_mostrando.configure(foreground="#b60")
 
         def ver_perfil(self):
@@ -3108,7 +3450,7 @@ def gui(iniciar_oculto=False):
             try:
                 cfg = nucleo.ler_perfil(self.t, p)
             except Exception as e:
-                _escrever_log("  ERRO ao ler o perfil %d de '%s': %s" % (p, self.var_nome.get(), e))
+                _escrever_log(T("  ERRO ao ler o perfil %d de '%s': %s") % (p, self.var_nome.get(), e))
                 cfg = None
             if cfg:
                 cfg["ativar_perfil"] = bool(self.var_ativar.get())
@@ -3124,7 +3466,7 @@ def gui(iniciar_oculto=False):
                 self.var_brilho.set(m)
 
         def escolher_cor(self):
-            c = colorchooser.askcolor(color=self.var_cor.get(), parent=root, title="Cor do teclado")
+            c = colorchooser.askcolor(color=self.var_cor.get(), parent=root, title=T("Cor do teclado"))
             if c and c[1]:
                 self.var_cor.set(c[1])
                 self.amostra.configure(bg=c[1])
@@ -3133,12 +3475,12 @@ def gui(iniciar_oculto=False):
             return {
                 "nome": self.var_nome.get().strip(),
                 "profile": int(self.var_perfil.get()),
-                "modo": self.var_modo.get(),
+                "modo": T_volta(self.var_modo.get(), EFEITOS_HA),
                 "cor": self.var_cor.get(),
                 "arcoiris": bool(self.var_arco.get()),
                 "brilho": int(self.var_brilho.get()),
                 "velocidade": int(self.var_veloc.get()),
-                "direcao": self.var_dir.get(),
+                "direcao": T_volta(self.var_dir.get(), list(DIRECOES)),
                 "ativar_perfil": bool(self.var_ativar.get()),
                 "ordem_cor": self.var_ordem.get(),
                 "brilho_max": int(self.var_bmax.get()),
@@ -3147,7 +3489,7 @@ def gui(iniciar_oculto=False):
 
         def aplicar(self, salvar=True):
             cfg = self.config()
-            _escrever_log("Aplicando em '%s'..." % (cfg["nome"] or self.t["chave"]))
+            _escrever_log(T("Aplicando em '%s'...") % (cfg["nome"] or self.t["chave"]))
             try:
                 if salvar:
                     nucleo.gravar_perfil(self.t, cfg, origem="gui")
@@ -3156,18 +3498,18 @@ def gui(iniciar_oculto=False):
                 self.atualizar_mostrando()
                 return True
             except Exception as e:
-                _escrever_log("  ERRO: %s" % e)
+                _escrever_log(T("  ERRO: %s") % e)
                 return False
 
         def identificar(self):
-            _escrever_log("Identificando '%s' (pisca branco)..." % (self.var_nome.get() or "teclado"))
+            _escrever_log(T("Identificando '%s' (pisca branco)...") % (self.var_nome.get() or "teclado"))
             p = int(self.var_perfil.get())
             try:
                 seq = pacotes_modo(p, "Cor fixa") + pacotes_cor(p, 255, 255, 255) + \
                     pacotes_brilho(p, int(self.var_bmax.get()))
                 nucleo.enviar_pacotes(self.t, seq)
             except Exception as e:
-                _escrever_log("  ERRO: %s" % e)
+                _escrever_log(T("  ERRO: %s") % e)
                 return
             root.after(2000, lambda: self.aplicar(salvar=False))
 
@@ -3178,7 +3520,7 @@ def gui(iniciar_oculto=False):
             self.t = teclado
             cfg = nucleo.config(teclado)
             if not cfg["nome"]:
-                cfg["nome"] = "Teclado %d (Sinowealth)" % indice
+                cfg["nome"] = T("Teclado %d (Sinowealth)") % indice
             self.var_nome = tk.StringVar(value=cfg["nome"])
             self.var_efeito = tk.IntVar(value=cfg["efeito"])
             self.var_cor = tk.StringVar(value=SINO_CORES[min(int(cfg["cor"]), len(SINO_CORES) - 1)])
@@ -3186,49 +3528,49 @@ def gui(iniciar_oculto=False):
             self.var_brilho = tk.IntVar(value=cfg["brilho"])
             self.var_dir = tk.IntVar(value=cfg["direcao"])
             self.var_liberada = tk.BooleanVar(value=bool(cfg.get("escrita_liberada", False)))
-            self.var_bytes = tk.StringVar(value="report 10: (clique em Ler)")
+            self.var_bytes = tk.StringVar(value=T("report 10: (clique em Ler)"))
 
             f = ttk.LabelFrame(master, padding=8)
             f.pack(side="left", fill="both", expand=True, padx=4, pady=4)
             self.frame = f
             r = 0
-            ttk.Label(f, text="Nome:").grid(row=r, column=0, sticky="w")
+            ttk.Label(f, text=T("Nome:")).grid(row=r, column=0, sticky="w")
             ttk.Entry(f, textvariable=self.var_nome, width=22).grid(row=r, column=1, columnspan=2, sticky="we")
             r += 1
             ttk.Label(f, text="%04X:%04X  Sinowealth (experimental)" % (teclado["vid"], teclado["pid"]),
                       foreground="#666").grid(row=r, column=0, columnspan=3, sticky="w")
             r += 1
-            ttk.Label(f, text="Efeito (0-18):").grid(row=r, column=0, sticky="w", pady=(6, 0))
+            ttk.Label(f, text=T("Efeito (0-18):")).grid(row=r, column=0, sticky="w", pady=(6, 0))
             ttk.Spinbox(f, from_=0, to=SINO_EFEITO_MAX, textvariable=self.var_efeito, width=5,
                         state="readonly").grid(row=r, column=1, sticky="w", pady=(6, 0))
             r += 1
-            ttk.Label(f, text="Cor:").grid(row=r, column=0, sticky="w")
+            ttk.Label(f, text=T("Cor:")).grid(row=r, column=0, sticky="w")
             ttk.Combobox(f, textvariable=self.var_cor, values=SINO_CORES, state="readonly",
                          width=16).grid(row=r, column=1, columnspan=2, sticky="w")
             r += 1
-            ttk.Label(f, text="Brilho:").grid(row=r, column=0, sticky="w")
+            ttk.Label(f, text=T("Brilho:")).grid(row=r, column=0, sticky="w")
             tk.Scale(f, from_=0, to=SINO_BRILHO_MAX, orient="horizontal",
                      variable=self.var_brilho).grid(row=r, column=1, columnspan=2, sticky="we")
             r += 1
-            ttk.Label(f, text="Velocidade:").grid(row=r, column=0, sticky="w")
+            ttk.Label(f, text=T("Velocidade:")).grid(row=r, column=0, sticky="w")
             tk.Scale(f, from_=0, to=SINO_VELOC_MAX, orient="horizontal",
                      variable=self.var_veloc).grid(row=r, column=1, columnspan=2, sticky="we")
             r += 1
-            ttk.Label(f, text="Direcao:").grid(row=r, column=0, sticky="w")
+            ttk.Label(f, text=T("Direcao:")).grid(row=r, column=0, sticky="w")
             ttk.Spinbox(f, from_=0, to=1, textvariable=self.var_dir, width=4,
                         state="readonly").grid(row=r, column=1, sticky="w")
             r += 1
             ttk.Label(f, textvariable=self.var_bytes, foreground="#666",
                       font=("Consolas", 8)).grid(row=r, column=0, columnspan=3, sticky="w", pady=(6, 0))
             r += 1
-            ttk.Checkbutton(f, text="Liberar escrita (experimental)", variable=self.var_liberada,
+            ttk.Checkbutton(f, text=T("Liberar escrita (experimental)"), variable=self.var_liberada,
                             command=self.avisar).grid(row=r, column=0, columnspan=3, sticky="w")
             r += 1
             bf = ttk.Frame(f)
             bf.grid(row=r, column=0, columnspan=3, sticky="we", pady=(8, 0))
-            ttk.Button(bf, text="Ler", command=self.ler).pack(side="left")
-            ttk.Button(bf, text="Restaurar original", command=self.restaurar).pack(side="left", padx=4)
-            ttk.Button(bf, text="Aplicar", command=self.aplicar).pack(side="right")
+            ttk.Button(bf, text=T("Ler"), command=self.ler).pack(side="left")
+            ttk.Button(bf, text=T("Restaurar original"), command=self.restaurar).pack(side="left", padx=4)
+            ttk.Button(bf, text=T("Aplicar"), command=self.aplicar).pack(side="right")
             botoes_mover(bf, self)
             f.columnconfigure(1, weight=1)
             self.ler(quieto=True)
@@ -3240,12 +3582,12 @@ def gui(iniciar_oculto=False):
             if self.var_liberada.get():
                 ok = messagebox.askyesno(
                     APP_NAME,
-                    "A escrita neste teclado e experimental.\n\n"
+                    T("A escrita neste teclado e experimental.\n\n"
                     "Antes, confirme com o botao Ler que os valores mudam quando voce usa as teclas Fn "
                     "(brilho, velocidade, efeito).\n\n"
                     "O app so altera os bytes 1 a 5 do report 10, confere o resultado e guarda um backup "
                     "do original (botao Restaurar original). O report 5 (bootloader) nunca e escrito.\n\n"
-                    "Liberar a escrita?", parent=root)
+                    "Liberar a escrita?"), parent=root)
                 self.var_liberada.set(ok)
 
         def ler(self, quieto=False):
@@ -3254,7 +3596,7 @@ def gui(iniciar_oculto=False):
                     raw = sino_ler(self.t)
                 v = sino_decodificar(raw)
             except Exception as e:
-                _escrever_log("  ERRO ao ler '%s': %s" % (self.var_nome.get(), e))
+                _escrever_log(T("  ERRO ao ler '%s': %s") % (self.var_nome.get(), e))
                 return
             self.var_efeito.set(v["efeito"])
             self.var_cor.set(SINO_CORES[v["cor"]] if v["cor"] < len(SINO_CORES) else SINO_CORES[0])
@@ -3263,7 +3605,7 @@ def gui(iniciar_oculto=False):
             self.var_dir.set(min(v["direcao"], 1))
             self.var_bytes.set("report 10: " + _hex(raw[:12]))
             if not quieto:
-                _escrever_log("Lido de '%s': efeito=%d cor=%d veloc=%d brilho=%d dir=%d   [%s]"
+                _escrever_log(T("Lido de '%s': efeito=%d cor=%d veloc=%d brilho=%d dir=%d   [%s]")
                               % (self.var_nome.get(), v["efeito"], v["cor"], v["velocidade"], v["brilho"],
                                  v["direcao"], _hex(raw[:8])))
 
@@ -3282,27 +3624,27 @@ def gui(iniciar_oculto=False):
             cfg = self.config()
             if not cfg["escrita_liberada"]:
                 nucleo.guardar(self.t, cfg)
-                _escrever_log("'%s': escrita nao liberada (so leitura). Nome salvo." % cfg["nome"])
+                _escrever_log(T("'%s': escrita nao liberada (so leitura). Nome salvo.") % cfg["nome"])
                 return True
-            _escrever_log("Aplicando em '%s'..." % cfg["nome"])
+            _escrever_log(T("Aplicando em '%s'...") % cfg["nome"])
             try:
                 ok = nucleo.aplicar(self.t, cfg, origem="gui", salvar=salvar)
                 self.ler(quieto=True)
                 return ok
             except Exception as e:
-                _escrever_log("  ERRO: %s" % e)
+                _escrever_log(T("  ERRO: %s") % e)
                 return False
 
         def restaurar(self):
-            if not messagebox.askyesno(APP_NAME, "Gravar de volta o report 10 original (backup da "
-                                                 "primeira leitura)?", parent=root):
+            if not messagebox.askyesno(APP_NAME, T("Gravar de volta o report 10 original (backup da "
+                                                 "primeira leitura)?"), parent=root):
                 return
             try:
                 with nucleo.trava:
                     sino_restaurar(self.t, log)
                 self.ler(quieto=True)
             except Exception as e:
-                _escrever_log("  ERRO: %s" % e)
+                _escrever_log(T("  ERRO: %s") % e)
 
     # ------------------------------------------------------------------ acoes
     def montar():
@@ -3315,10 +3657,10 @@ def gui(iniciar_oculto=False):
             messagebox.showerror(APP_NAME, str(e))
             return
         if not teclados:
-            _escrever_log("Nenhum teclado compativel encontrado. Feche os apps oficiais da Redragon e "
-                          "clique em Atualizar lista.")
+            _escrever_log(T("Nenhum teclado compativel encontrado. Feche os apps oficiais da Redragon e "
+                          "clique em Atualizar lista."))
             return
-        _escrever_log("%d teclado(s) encontrado(s)." % len(teclados))
+        _escrever_log(T("%d teclado(s) encontrado(s).") % len(teclados))
         teclados = ordenar(teclados)
         for i, t in enumerate(teclados, 1):
             paineis.append((PainelSino if t["tipo"] == "sino" else Painel)(corpo, t, i))
@@ -3331,7 +3673,7 @@ def gui(iniciar_oculto=False):
 
     def aplicar_todos():
         ok = all(p.aplicar() for p in paineis)
-        _escrever_log("Concluido." if ok else "Concluido com erros.")
+        _escrever_log("Concluido." if ok else T("Concluido com erros."))
 
     # ------------------------------------------------------------------ atualizacao
     atualizando = {"v": False}
@@ -3340,7 +3682,7 @@ def gui(iniciar_oculto=False):
         if atualizando["v"]:
             return
         if manual and not getattr(sys, "frozen", False):
-            messagebox.showinfo(APP_NAME, "A atualizacao automatica so funciona no RedragonDuo.exe.", parent=root)
+            messagebox.showinfo(APP_NAME, T("A atualizacao automatica so funciona no RedragonDuo.exe."), parent=root)
             return
 
         def trabalho():
@@ -3353,31 +3695,31 @@ def gui(iniciar_oculto=False):
     def oferecer_atualizacao(info, manual, erro):
         if erro:
             if manual:
-                messagebox.showwarning(APP_NAME, "Nao consegui verificar atualizacoes:\n%s" % erro, parent=root)
+                messagebox.showwarning(APP_NAME, T("Nao consegui verificar atualizacoes:\n%s") % erro, parent=root)
             else:
-                _escrever_log("Verificacao de atualizacao falhou: %s" % erro)
+                _escrever_log(T("Verificacao de atualizacao falhou: %s") % erro)
             return
         if not info:
             if manual:
-                messagebox.showinfo(APP_NAME, "Voce ja esta na versao mais nova (%s)." % APP_VERSION, parent=root)
+                messagebox.showinfo(APP_NAME, T("Voce ja esta na versao mais nova (%s).") % APP_VERSION, parent=root)
             return
-        _escrever_log("Nova versao disponivel: %s (voce tem %s)." % (info["versao"], APP_VERSION))
+        _escrever_log(T("Nova versao disponivel: %s (voce tem %s).") % (info["versao"], APP_VERSION))
         if not getattr(sys, "frozen", False):
             return
         oculto = root.state() == "withdrawn" and not manual
         if oculto:
             # app escondido na bandeja (ex.: abriu junto com o Windows): atualiza sozinho
-            _escrever_log("Atualizando sozinho para a versao %s (app na bandeja)." % info["versao"])
+            _escrever_log(T("Atualizando sozinho para a versao %s (app na bandeja).") % info["versao"])
             if icone["obj"] is not None:
                 try:
-                    icone["obj"].notify("Atualizando para a versao %s..." % info["versao"], APP_NAME)
+                    icone["obj"].notify(T("Atualizando para a versao %s...") % info["versao"], APP_NAME)
                 except Exception:
                     pass
-        if oculto or messagebox.askyesno(APP_NAME, "Versao %s disponivel (voce tem %s).\n\nAtualizar agora? O app vai "
-                                                   "fechar, instalar e abrir de novo." % (info["versao"], APP_VERSION),
+        if oculto or messagebox.askyesno(APP_NAME, T("Versao %s disponivel (voce tem %s).\n\nAtualizar agora? O app vai "
+                                                   "fechar, instalar e abrir de novo.") % (info["versao"], APP_VERSION),
                                          parent=root):
             atualizando["v"] = True
-            _escrever_log("Baixando a versao %s..." % info["versao"])
+            _escrever_log(T("Baixando a versao %s...") % info["versao"])
             ultimo = {"p": -1}
 
             def progresso(feito, total):
@@ -3403,7 +3745,7 @@ def gui(iniciar_oculto=False):
                 nucleo.salvar()
         falhou = "--falha-atualizacao" in sys.argv or (pend and versao_tupla(APP_VERSION) < versao_tupla(pend))
         if pend and not falhou:
-            _escrever_log("Atualizado para a versão %s." % APP_VERSION)
+            _escrever_log(T("Atualizado para a versão %s.") % APP_VERSION)
             return
         if not falhou:
             return
@@ -3412,11 +3754,11 @@ def gui(iniciar_oculto=False):
                       errors="replace") as f:
                 trecho = "".join(f.readlines()[-12:])
         except OSError:
-            trecho = "(registro da instalação não encontrado)"
-        _escrever_log("A atualização para %s NÃO foi instalada. Veja %s" % (pend or "?", log_atualizacao_path()))
+            trecho = T("(registro da instalação não encontrado)")
+        _escrever_log(T("A atualização para %s NÃO foi instalada. Veja %s") % (pend or "?", log_atualizacao_path()))
         if root.state() != "withdrawn":
-            if messagebox.askyesno(APP_NAME, "A atualização para a versão %s não foi instalada (você continua na %s)."
-                                             "\n\nÚltimas linhas do registro:\n%s\nAbrir o registro completo?"
+            if messagebox.askyesno(APP_NAME, T("A atualização para a versão %s não foi instalada (você continua na %s)."
+                                             "\n\nÚltimas linhas do registro:\n%s\nAbrir o registro completo?")
                                    % (pend or "nova", APP_VERSION, trecho[-900:]), parent=root):
                 try:
                     os.startfile(log_atualizacao_path())
@@ -3427,7 +3769,7 @@ def gui(iniciar_oculto=False):
         try:
             nucleo.sincronizar()
         except Exception as e:
-            _escrever_log("  ERRO ao sincronizar: %s" % e)
+            _escrever_log(T("  ERRO ao sincronizar: %s") % e)
 
     var_auto_sync = tk.IntVar(value=int(nucleo.salvos.get("_sync_min", 0)))
     sync_timer = {"id": None}
@@ -3455,17 +3797,17 @@ def gui(iniciar_oculto=False):
                 try:
                     nucleo.aplicar(t, nucleo.config(t), origem="inicio", salvar=False)
                 except Exception as e:
-                    _escrever_log("  ERRO ao aplicar config salva: %s" % e)
+                    _escrever_log(T("  ERRO ao aplicar config salva: %s") % e)
 
     def fazer_diagnostico():
         try:
             with nucleo.trava:
                 arq = diagnostico()
-            _escrever_log("Diagnostico salvo em: %s" % arq)
+            _escrever_log(T("Diagnostico salvo em: %s") % arq)
             if hasattr(os, "startfile"):
                 os.startfile(arq)
         except Exception as e:
-            _escrever_log("  ERRO no diagnostico: %s" % e)
+            _escrever_log(T("  ERRO no diagnostico: %s") % e)
 
     # ------------------------------------------------------------------ cores por tecla
     editor_aberto = {"win": None}
@@ -3486,18 +3828,18 @@ def gui(iniciar_oculto=False):
                 editor_aberto["win"] = None
         alvos = [p.t for p in paineis if p.t["tipo"] == "sonix"]
         if not alvos:
-            messagebox.showinfo(APP_NAME, "Nenhum teclado compativel conectado.", parent=root)
+            messagebox.showinfo(APP_NAME, T("Nenhum teclado compativel conectado."), parent=root)
             return
         win = tk.Toplevel(root)
         editor_aberto["win"] = win
-        win.title("Cores por tecla - %s" % APP_NAME)
+        win.title(T("Cores por tecla - %s") % APP_NAME)
         win.transient(root)
 
         perfil_ativo = int(nucleo.config(alvos[0]).get("profile", 1))
         var_p = tk.IntVar(value=perfil_ativo)
         var_ativar = tk.BooleanVar(value=True)
         var_vivo = tk.BooleanVar(value=False)
-        var_status = tk.StringVar(value="Clique ou arraste sobre as teclas para pintar. Botao direito pega a cor.")
+        var_status = tk.StringVar(value=T("Clique ou arraste sobre as teclas para pintar. Botao direito pega a cor."))
         est = {"pincel": "#00ff41", "fundo": "#000000", "cores": {}, "itens": {}, "mapear": False,
                "sel": None, "aceso": {}, "led": tk.IntVar(value=0), "scan": None, "perfil": perfil_ativo}
 
@@ -3515,8 +3857,8 @@ def gui(iniciar_oculto=False):
                     if isinstance(r, str):
                         msgs.put(r)
                 except Exception as e:
-                    msgs.put("ERRO: %s" % e)
-                    fila.put(("log", "  ERRO (cores por tecla): %s" % e))
+                    msgs.put(T("ERRO: %s") % e)
+                    fila.put(("log", T("  ERRO (cores por tecla): %s") % e))
         threading.Thread(target=laco, daemon=True).start()
 
         def ler_msgs():
@@ -3551,54 +3893,56 @@ def gui(iniciar_oculto=False):
                 try:
                     nucleo.guardar_teclas(t, p, est["cores"][t["chave"]])
                 except Exception as e:
-                    _escrever_log("  ERRO ao guardar cores: %s" % e)
+                    _escrever_log(T("  ERRO ao guardar cores: %s") % e)
 
         # ---- topo: perfil e opcoes
         topo_e = ttk.Frame(win, padding=(10, 8, 10, 0))
         topo_e.pack(fill="x")
-        ttk.Label(topo_e, text="Perfil:").pack(side="left")
+        ttk.Label(topo_e, text=T("Perfil:")).pack(side="left")
         for n in (1, 2, 3):
             ttk.Radiobutton(topo_e, text=str(n), value=n, variable=var_p, width=3, style="Toolbutton",
                             command=lambda: trocar_perfil()).pack(side="left", padx=(4 if n == 1 else 0, 2))
-        ttk.Checkbutton(topo_e, text="Ativar este perfil ao aplicar", variable=var_ativar).pack(side="left", padx=(14, 0))
-        ttk.Checkbutton(topo_e, text="Ao vivo (cada clique ja vai para o teclado)", variable=var_vivo,
+        ttk.Checkbutton(topo_e, text=T("Ativar este perfil ao aplicar"), variable=var_ativar).pack(side="left", padx=(14, 0))
+        ttk.Checkbutton(topo_e, text=T("Ao vivo (cada clique ja vai para o teclado)"), variable=var_vivo,
                         command=lambda: alternar_vivo()).pack(side="left", padx=(14, 0))
 
         # ---- ferramentas
         fer = ttk.Frame(win, padding=(10, 8, 10, 0))
         fer.pack(fill="x")
-        ttk.Label(fer, text="Pincel:").pack(side="left")
+        ttk.Label(fer, text=T("Pincel:")).pack(side="left")
         amostra_pincel = tk.Label(fer, width=4, relief="sunken", bg=est["pincel"])
         amostra_pincel.pack(side="left", padx=(4, 4))
-        ttk.Button(fer, text="Escolher...", command=lambda: escolher_pincel()).pack(side="left")
+        ttk.Button(fer, text=T("Escolher..."), command=lambda: escolher_pincel()).pack(side="left")
         pal = ttk.Frame(fer)
         pal.pack(side="left", padx=(10, 0))
         for c in PALETA:
             q = tk.Label(pal, width=2, bg=c, relief="raised", cursor="hand2")
             q.pack(side="left", padx=1)
             q.bind("<Button-1>", lambda e, c=c: definir_pincel(c))
-        ttk.Label(fer, text="Fundo:").pack(side="left", padx=(16, 0))
+        ttk.Label(fer, text=T("Fundo:")).pack(side="left", padx=(16, 0))
         amostra_fundo = tk.Label(fer, width=4, relief="sunken", bg=est["fundo"])
         amostra_fundo.pack(side="left", padx=(4, 4))
-        ttk.Button(fer, text="Escolher...", command=lambda: escolher_fundo()).pack(side="left")
-        ttk.Button(fer, text="Pintar tudo", command=lambda: pintar_tudo()).pack(side="left", padx=(16, 0))
-        ttk.Button(fer, text="Limpar", command=lambda: limpar()).pack(side="left", padx=(4, 0))
+        ttk.Button(fer, text=T("Escolher..."), command=lambda: escolher_fundo()).pack(side="left")
+        ttk.Button(fer, text=T("Pintar tudo"), command=lambda: pintar_tudo()).pack(side="left", padx=(16, 0))
+        ttk.Button(fer, text=T("Limpar"), command=lambda: limpar()).pack(side="left", padx=(4, 0))
 
         # ---- padroes de cores
         pad = ttk.Frame(win, padding=(10, 8, 10, 0))
         pad.pack(fill="x")
-        ttk.Label(pad, text="Padroes (lista a direita, use ↑ ↓):").pack(side="left", padx=(0, 6))
+        ttk.Label(pad, text=T("Padroes (lista a direita, use ↑ ↓):")).pack(side="left", padx=(0, 6))
         var_padrao = tk.StringVar()
 
         def nomes_padroes():
             lista = []
             for p in nucleo.todos_padroes():
-                lista.append(("★ " if p.get("pronto") else "✎ ") + p["nome"])
+                lista.append(("★ " if p.get("pronto") else "✎ ") + T(p["nome"]))
             return lista
 
         def nome_selecionado():
             v = var_padrao.get()
-            return v[2:] if v[:2] in ("★ ", "✎ ") else v
+            v = v[2:] if v[:2] in ("★ ", "✎ ") else v
+            p = nucleo.padrao(v)
+            return p["nome"] if p else v
 
         def recarregar_padroes(selecionar=None):
             nomes = nomes_padroes()
@@ -3607,7 +3951,7 @@ def gui(iniciar_oculto=False):
                 lb.insert("end", v)
             atual = selecionar or nome_selecionado()
             for i, v in enumerate(nomes):
-                if v[2:] == atual:
+                if v[2:] in (atual, T(atual or "")):
                     var_padrao.set(v)
                     lb.selection_clear(0, "end")
                     lb.selection_set(i)
@@ -3625,8 +3969,8 @@ def gui(iniciar_oculto=False):
             est["fundo"] = gerado[alvos[0]["chave"]]["fundo"]
             amostra_fundo.configure(bg=est["fundo"])
             desenhar()
-            var_status.set("Padrao '%s' no desenho. Clique em 'Aplicar nos teclados' para gravar." % p["nome"]
-                           if not var_vivo.get() else "Padrao '%s' enviado aos teclados." % p["nome"])
+            var_status.set(T("Padrao '%s' no desenho. Clique em 'Aplicar nos teclados' para gravar.") % T(p["nome"])
+                           if not var_vivo.get() else T("Padrao '%s' enviado aos teclados.") % T(p["nome"]))
             if var_vivo.get() and enviar:
                 enviar_tudo(ativar=False)
 
@@ -3673,14 +4017,14 @@ def gui(iniciar_oculto=False):
                         fn()
                     except Exception:
                         pass
-                return "Padrao '%s' no teclado (perfil %d)." % (nome, p)
+                return T("Padrao '%s' no teclado (perfil %d).") % (nome, p)
             trabalhos.put(trabalho)
-        ttk.Button(pad, text="Personalizar...", command=lambda: personalizar()).pack(side="left")
-        ttk.Button(pad, text="Salvar desenho como padrao...", command=lambda: salvar_desenho()).pack(side="left", padx=(4, 0))
-        ttk.Button(pad, text="Excluir", command=lambda: excluir_padrao()).pack(side="left", padx=(4, 0))
-        ttk.Button(pad, text="Exportar...", command=lambda: exportar_padrao()).pack(side="left", padx=(16, 0))
-        ttk.Button(pad, text="Importar...", command=lambda: importar_padroes()).pack(side="left", padx=(4, 0))
-        ttk.Label(pad, text="★ pronto   ✎ seu (tambem aparecem no HA)", foreground="#777").pack(side="left", padx=(12, 0))
+        ttk.Button(pad, text=T("Personalizar..."), command=lambda: personalizar()).pack(side="left")
+        ttk.Button(pad, text=T("Salvar desenho como padrao..."), command=lambda: salvar_desenho()).pack(side="left", padx=(4, 0))
+        ttk.Button(pad, text=T("Excluir"), command=lambda: excluir_padrao()).pack(side="left", padx=(4, 0))
+        ttk.Button(pad, text=T("Exportar..."), command=lambda: exportar_padrao()).pack(side="left", padx=(16, 0))
+        ttk.Button(pad, text=T("Importar..."), command=lambda: importar_padroes()).pack(side="left", padx=(4, 0))
+        ttk.Label(pad, text=T("★ pronto   ✎ seu (tambem aparecem no HA)"), foreground="#777").pack(side="left", padx=(12, 0))
 
         def pedir_nome(titulo, inicial=""):
             from tkinter import simpledialog
@@ -3693,7 +4037,7 @@ def gui(iniciar_oculto=False):
             return nome
 
         def salvar_desenho():
-            nome = pedir_nome("Nome do padrao (o desenho atual, tecla por tecla):")
+            nome = pedir_nome(T("Nome do padrao (o desenho atual, tecla por tecla):"))
             if not nome:
                 return
             teclas = {}
@@ -3703,16 +4047,16 @@ def gui(iniciar_oculto=False):
                 teclas[lay] = {n: c["teclas"].get(n, c["fundo"]) for n, *_ in LAYOUTS_TECLAS[lay]}
             nucleo.salvar_padrao({"nome": nome, "tipo": "teclas", "fundo": est["fundo"], "teclas": teclas})
             recarregar_padroes(nome)
-            var_status.set("Padrao '%s' salvo. Ele ja aparece no Home Assistant." % nome)
+            var_status.set(T("Padrao '%s' salvo. Ele ja aparece no Home Assistant.") % nome)
 
         def excluir_padrao():
             p = nucleo.padrao(nome_selecionado())
             if not p:
                 return
             if p.get("pronto"):
-                messagebox.showinfo(APP_NAME, "Os padroes prontos (★) nao podem ser excluidos.", parent=win)
+                messagebox.showinfo(APP_NAME, T("Os padroes prontos (★) nao podem ser excluidos."), parent=win)
                 return
-            if messagebox.askyesno(APP_NAME, "Excluir o padrao '%s'?" % p["nome"], parent=win):
+            if messagebox.askyesno(APP_NAME, T("Excluir o padrao '%s'?") % p["nome"], parent=win):
                 nucleo.excluir_padrao(p["nome"])
                 var_padrao.set("")
                 recarregar_padroes()
@@ -3722,7 +4066,7 @@ def gui(iniciar_oculto=False):
             meus = nucleo.padroes_usuario()
             sel = nucleo.padrao(nome_selecionado())
             if sel and meus and not messagebox.askyesno(
-                    APP_NAME, "Exportar so o padrao '%s'?\n\nSim: so ele.\nNao: todos os seus padroes (%d)."
+                    APP_NAME, T("Exportar so o padrao '%s'?\n\nSim: so ele.\nNao: todos os seus padroes (%d).")
                     % (sel["nome"], len(meus)), parent=win):
                 lista, nome_arq = meus, "RedragonDuo-padroes.json"
             elif sel:
@@ -3730,28 +4074,28 @@ def gui(iniciar_oculto=False):
             elif meus:
                 lista, nome_arq = meus, "RedragonDuo-padroes.json"
             else:
-                messagebox.showinfo(APP_NAME, "Escolha um padrao na lista para exportar.", parent=win)
+                messagebox.showinfo(APP_NAME, T("Escolha um padrao na lista para exportar."), parent=win)
                 return
-            caminho = filedialog.asksaveasfilename(parent=win, title="Exportar padrao de cores",
+            caminho = filedialog.asksaveasfilename(parent=win, title=T("Exportar padrao de cores"),
                                                    defaultextension=".json", initialfile=nome_arq,
-                                                   filetypes=[("Padrao de cores", "*.json")])
+                                                   filetypes=[(T("Padrao de cores"), "*.json")])
             if not caminho:
                 return
             with open(caminho, "w", encoding="utf-8") as f:
                 f.write(exportar_padroes([{k: v for k, v in p.items() if k != "pronto"} for p in lista]))
-            var_status.set("%d padrao(oes) exportado(s) para %s" % (len(lista), caminho))
+            var_status.set(T("%d padrao(oes) exportado(s) para %s") % (len(lista), caminho))
 
         def importar_padroes():
             from tkinter import filedialog
-            caminho = filedialog.askopenfilename(parent=win, title="Importar padroes de cores",
-                                                 filetypes=[("Padrao de cores", "*.json"), ("Todos", "*.*")])
+            caminho = filedialog.askopenfilename(parent=win, title=T("Importar padroes de cores"),
+                                                 filetypes=[(T("Padrao de cores"), "*.json"), (T("Todos"), "*.*")])
             if not caminho:
                 return
             try:
                 with open(caminho, encoding="utf-8") as f:
                     lidos = ler_arquivo_padroes(f.read())
             except Exception as e:
-                messagebox.showerror(APP_NAME, "Nao consegui ler o arquivo:\n%s" % e, parent=win)
+                messagebox.showerror(APP_NAME, T("Nao consegui ler o arquivo:\n%s") % e, parent=win)
                 return
             prontos = {p["nome"] for p in PADROES_PRONTOS}
             ultimo = None
@@ -3764,14 +4108,14 @@ def gui(iniciar_oculto=False):
             recarregar_padroes(ultimo)
             if ultimo:
                 usar_padrao(ultimo)
-            var_status.set("%d padrao(oes) importado(s)." % len(lidos))
+            var_status.set(T("%d padrao(oes) importado(s).") % len(lidos))
 
         def personalizar():
             base = nucleo.padrao(nome_selecionado())
             if not base or base.get("tipo") == "teclas":
                 base = PADROES_PRONTOS[1]
             d = tk.Toplevel(win)
-            d.title("Personalizar padrao")
+            d.title(T("Personalizar padrao"))
             d.transient(win)
             f = ttk.Frame(d, padding=12)
             f.pack(fill="both", expand=True)
@@ -3781,12 +4125,12 @@ def gui(iniciar_oculto=False):
             zonas = dict(base.get("zonas") or {})
             dest = dict(base.get("destaques") or {})
             fundo = {"v": base.get("fundo", "#000000")}
-            ttk.Label(f, text="Nome:").grid(row=0, column=0, sticky="w")
+            ttk.Label(f, text=T("Nome:")).grid(row=0, column=0, sticky="w")
             ttk.Entry(f, textvariable=v_nome, width=30).grid(row=0, column=1, columnspan=6, sticky="we", pady=2)
-            ttk.Label(f, text="Tipo:").grid(row=1, column=0, sticky="w")
+            ttk.Label(f, text=T("Tipo:")).grid(row=1, column=0, sticky="w")
             ttk.Combobox(f, textvariable=v_tipo, values=list(TIPOS_PADRAO.values()), state="readonly",
                          width=28).grid(row=1, column=1, columnspan=6, sticky="we", pady=2)
-            ttk.Label(f, text="Cores (botao direito tira):").grid(row=2, column=0, sticky="w", pady=(6, 0))
+            ttk.Label(f, text=T("Cores (botao direito tira):")).grid(row=2, column=0, sticky="w", pady=(6, 0))
             amostras = []
 
             def pintar_amostra(lbl, cor):
@@ -3810,7 +4154,7 @@ def gui(iniciar_oculto=False):
                 q.bind("<Button-1>", lambda e, i=i, q=q: escolher(cores, i, q))
                 q.bind("<Button-3>", lambda e, i=i, q=q: tirar(cores, i, q))
                 amostras.append(q)
-            ttk.Label(f, text="Zonas (tipo 'Por zonas'):").grid(row=3, column=0, sticky="nw", pady=(8, 0))
+            ttk.Label(f, text=T("Zonas (tipo 'Por zonas'):")).grid(row=3, column=0, sticky="nw", pady=(8, 0))
             zf = ttk.Frame(f)
             zf.grid(row=3, column=1, columnspan=6, sticky="w", pady=(8, 0))
             zl = list(ORDEM_ZONAS)
@@ -3822,7 +4166,7 @@ def gui(iniciar_oculto=False):
                 pintar_amostra(q, zc[i])
                 q.bind("<Button-1>", lambda e, i=i, q=q: escolher(zc, i, q))
                 q.bind("<Button-3>", lambda e, i=i, q=q: tirar(zc, i, q))
-            ttk.Label(f, text="Destaques (qualquer tipo):").grid(row=4, column=0, sticky="nw", pady=(8, 0))
+            ttk.Label(f, text=T("Destaques (qualquer tipo):")).grid(row=4, column=0, sticky="nw", pady=(8, 0))
             df = ttk.Frame(f)
             df.grid(row=4, column=1, columnspan=6, sticky="w", pady=(8, 0))
             dl = ["wasd", "setas", "fkeys", "espaco", "macro", "numpad"]
@@ -3834,7 +4178,7 @@ def gui(iniciar_oculto=False):
                 pintar_amostra(q, dc[i])
                 q.bind("<Button-1>", lambda e, i=i, q=q: escolher(dc, i, q))
                 q.bind("<Button-3>", lambda e, i=i, q=q: tirar(dc, i, q))
-            ttk.Label(f, text="Fundo:").grid(row=5, column=0, sticky="w", pady=(8, 0))
+            ttk.Label(f, text=T("Fundo:")).grid(row=5, column=0, sticky="w", pady=(8, 0))
             qf = tk.Label(f, width=4, relief="raised", cursor="hand2", bg=fundo["v"])
             qf.grid(row=5, column=1, sticky="w", pady=(8, 0))
 
@@ -3848,7 +4192,7 @@ def gui(iniciar_oculto=False):
 
             def montar():
                 tipo = {v: k for k, v in TIPOS_PADRAO.items()}.get(v_tipo.get(), "grad_h")
-                p = {"nome": v_nome.get().strip() or "Meu padrao", "tipo": tipo,
+                p = {"nome": v_nome.get().strip() or T("Meu padrao"), "tipo": tipo,
                      "cores": [c for c in cores if c] or ["#ffffff"], "fundo": fundo["v"]}
                 z = {zl[i]: c for i, c in enumerate(zc) if c}
                 if z:
@@ -3869,13 +4213,13 @@ def gui(iniciar_oculto=False):
                 nucleo.salvar_padrao(p)
                 recarregar_padroes(p["nome"])
                 usar_padrao(p["nome"])
-                var_status.set("Padrao '%s' salvo. Ele ja aparece no Home Assistant." % p["nome"])
+                var_status.set(T("Padrao '%s' salvo. Ele ja aparece no Home Assistant.") % p["nome"])
                 d.destroy()
             bf = ttk.Frame(f)
             bf.grid(row=6, column=0, columnspan=7, sticky="e", pady=(12, 0))
-            ttk.Button(bf, text="Ver no desenho", command=previa).pack(side="left")
-            ttk.Button(bf, text="Cancelar", command=d.destroy).pack(side="left", padx=6)
-            ttk.Button(bf, text="Salvar padrao", style="Acao.TButton", command=salvar).pack(side="left")
+            ttk.Button(bf, text=T("Ver no desenho"), command=previa).pack(side="left")
+            ttk.Button(bf, text=T("Cancelar"), command=d.destroy).pack(side="left", padx=6)
+            ttk.Button(bf, text=T("Salvar padrao"), style="Acao.TButton", command=salvar).pack(side="left")
             previa()
             return d
 
@@ -3887,7 +4231,7 @@ def gui(iniciar_oculto=False):
         canvas.pack(side="left", fill="both", expand=True)
         lado = ttk.Frame(meio)
         lado.pack(side="right", fill="y", padx=(8, 0))
-        ttk.Label(lado, text="Padroes  (↑ ↓ troca)", font=("Segoe UI", 9, "bold")).pack(anchor="w")
+        ttk.Label(lado, text=T("Padroes  (↑ ↓ troca)"), font=("Segoe UI", 9, "bold")).pack(anchor="w")
         lbf = ttk.Frame(lado)
         lbf.pack(fill="both", expand=True, pady=(4, 4))
         lb = tk.Listbox(lbf, width=26, height=18, exportselection=False, activestyle="dotbox")
@@ -3896,7 +4240,7 @@ def gui(iniciar_oculto=False):
         lb.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         var_mostrar = tk.BooleanVar(value=True)
-        ttk.Checkbutton(lado, text="Mostrar no teclado ao escolher", variable=var_mostrar).pack(anchor="w")
+        ttk.Checkbutton(lado, text=T("Mostrar no teclado ao escolher"), variable=var_mostrar).pack(anchor="w")
         lb.bind("<<ListboxSelect>>", ao_escolher_padrao)
         recarregar_padroes(nucleo.salvos.get("_padrao_atual"))
         rodape_lay = ttk.Frame(win, padding=(10, 0, 10, 0))
@@ -4021,7 +4365,7 @@ def gui(iniciar_oculto=False):
             t, nome = k
             cores = est["cores"][t["chave"]]
             definir_pincel(cores["teclas"].get(nome, cores["fundo"]))
-            var_status.set("Cor da tecla %s escolhida para o pincel." % nome)
+            var_status.set(T("Cor da tecla %s escolhida para o pincel.") % nome)
 
         canvas.bind("<Button-1>", clique)
         canvas.bind("<B1-Motion>", pintar)
@@ -4032,12 +4376,12 @@ def gui(iniciar_oculto=False):
             amostra_pincel.configure(bg=c)
 
         def escolher_pincel():
-            c = colorchooser.askcolor(color=est["pincel"], parent=win, title="Cor do pincel")
+            c = colorchooser.askcolor(color=est["pincel"], parent=win, title=T("Cor do pincel"))
             if c and c[1]:
                 definir_pincel(c[1])
 
         def escolher_fundo():
-            c = colorchooser.askcolor(color=est["fundo"], parent=win, title="Cor de fundo")
+            c = colorchooser.askcolor(color=est["fundo"], parent=win, title=T("Cor de fundo"))
             if c and c[1]:
                 est["fundo"] = c[1]
                 amostra_fundo.configure(bg=c[1])
@@ -4072,8 +4416,8 @@ def gui(iniciar_oculto=False):
                 n = 0
                 for t in alvos:
                     n += nucleo.aplicar_teclas(t, p, copia[t["chave"]], ativar=ativar)
-                return "Perfil %d gravado: %d teclas%s." % (p, n, " e perfil ativado" if ativar else "")
-            msgs.put("Gravando o perfil %d nos teclados..." % p)
+                return T("Perfil %d gravado: %d teclas%s.") % (p, n, T(" e perfil ativado") if ativar else "")
+            msgs.put(T("Gravando o perfil %d nos teclados...") % p)
             trabalhos.put(trabalho)
 
         def alternar_vivo():
@@ -4089,28 +4433,28 @@ def gui(iniciar_oculto=False):
                 enviar_tudo(ativar=True)
 
         # ---- mapeamento de LEDs
-        mapa_fr = ttk.LabelFrame(win, text="Mapear LEDs", padding=8)
+        mapa_fr = ttk.LabelFrame(win, text=T("Mapear LEDs"), padding=8)
         linha1 = ttk.Frame(mapa_fr)
         linha1.pack(fill="x")
-        ttk.Label(linha1, text="Varredura (recomendado para mapear tudo):").pack(side="left")
+        ttk.Label(linha1, text=T("Varredura (recomendado para mapear tudo):")).pack(side="left")
         for t in alvos:
-            ttk.Button(linha1, text="Varrer %s" % nome_de(t),
+            ttk.Button(linha1, text=T("Varrer %s") % nome_de(t),
                        command=lambda t=t: iniciar_varredura(t)).pack(side="left", padx=(6, 0))
-        ttk.Button(linha1, text="Nenhuma acendeu (Espaco)", command=lambda: varredura_proximo()).pack(side="left", padx=(16, 0))
-        ttk.Button(linha1, text="Voltar (Backspace)", command=lambda: varredura_voltar()).pack(side="left", padx=(4, 0))
-        ttk.Button(linha1, text="Parar varredura", command=lambda: parar_varredura()).pack(side="left", padx=(4, 0))
-        ttk.Button(linha1, text="Terminar", command=lambda: terminar_mapa()).pack(side="right")
+        ttk.Button(linha1, text=T("Nenhuma acendeu (Espaco)"), command=lambda: varredura_proximo()).pack(side="left", padx=(16, 0))
+        ttk.Button(linha1, text=T("Voltar (Backspace)"), command=lambda: varredura_voltar()).pack(side="left", padx=(4, 0))
+        ttk.Button(linha1, text=T("Parar varredura"), command=lambda: parar_varredura()).pack(side="left", padx=(4, 0))
+        ttk.Button(linha1, text=T("Terminar"), command=lambda: terminar_mapa()).pack(side="right")
         linha2 = ttk.Frame(mapa_fr)
         linha2.pack(fill="x", pady=(6, 0))
-        var_mapa_txt = tk.StringVar(value="Ajuste de uma tecla: clique numa tecla da tela.")
+        var_mapa_txt = tk.StringVar(value=T("Ajuste de uma tecla: clique numa tecla da tela."))
         ttk.Label(linha2, textvariable=var_mapa_txt).pack(side="left")
         ttk.Label(linha2, text="   LED:").pack(side="left")
         ttk.Button(linha2, text="−", width=3, command=lambda: passo_led(-1)).pack(side="left", padx=(4, 0))
         ttk.Spinbox(linha2, from_=0, to=LED_MAX, textvariable=est["led"], width=5,
                     command=lambda: acender(int(est["led"].get()))).pack(side="left", padx=2)
         ttk.Button(linha2, text="+", width=3, command=lambda: passo_led(+1)).pack(side="left")
-        ttk.Button(linha2, text="Acendeu a tecla certa", command=lambda: confirmar_led()).pack(side="left", padx=(10, 0))
-        ttk.Button(linha2, text="Tecla sem LED", command=lambda: sem_led()).pack(side="left", padx=(4, 0))
+        ttk.Button(linha2, text=T("Acendeu a tecla certa"), command=lambda: confirmar_led()).pack(side="left", padx=(10, 0))
+        ttk.Button(linha2, text=T("Tecla sem LED"), command=lambda: sem_led()).pack(side="left", padx=(4, 0))
 
         def apagar_luzes():
             for tt, i in list(est["aceso"].values()):
@@ -4137,9 +4481,9 @@ def gui(iniciar_oculto=False):
                 for t in alvos:
                     nucleo.pintar_leds(t, p, [(i, "#000000") for i in range(LED_MAX + 1)], ligar_modo=True)
                     nucleo.enviar_pacotes(t, pacotes_perfil_ativo(p))
-                return ("Teclados apagados no perfil %d. Use 'Varrer' para mapear um teclado inteiro, ou "
-                        "clique numa tecla para ajustar so ela." % p)
-            msgs.put("Preparando o mapeamento (apagando todos os LEDs)...")
+                return (T("Teclados apagados no perfil %d. Use 'Varrer' para mapear um teclado inteiro, ou "
+                        "clique numa tecla para ajustar so ela.") % p)
+            msgs.put(T("Preparando o mapeamento (apagando todos os LEDs)..."))
             trabalhos.put(trabalho)
 
         # varredura: acende LED 0, 1, 2...; a pessoa clica na tecla da tela que acendeu
@@ -4159,14 +4503,14 @@ def gui(iniciar_oculto=False):
                 parar_varredura(fim=True)
                 return
             acender_led(sc["t"], sc["i"],
-                        "Varredura de %s: LED %d de %d aceso. Clique na tecla da tela que acendeu, ou "
-                        "Espaco se nenhuma acendeu. (%d teclas achadas)"
+                        T("Varredura de %s: LED %d de %d aceso. Clique na tecla da tela que acendeu, ou "
+                        "Espaco se nenhuma acendeu. (%d teclas achadas)")
                         % (nome_de(sc["t"]), sc["i"], LED_MAX, len(sc["achados"])))
 
         def achou_na_varredura(t, nome):
             sc = est["scan"]
             if t is not sc["t"]:
-                var_status.set("A varredura agora e do %s. Clique numa tecla dele." % nome_de(sc["t"]))
+                var_status.set(T("A varredura agora e do %s. Clique numa tecla dele.") % nome_de(sc["t"]))
                 return
             for i, n in list(sc["achados"].items()):
                 if n == nome:
@@ -4213,8 +4557,8 @@ def gui(iniciar_oculto=False):
                     salvar_config(nucleo.salvos)
             apagar_luzes()
             desenhar()
-            var_status.set("Varredura de %s %s: %d teclas mapeadas. Use 'Exportar mapa...' para guardar uma copia."
-                           % (nome_de(sc["t"]), "concluida" if fim else "parada", len(sc["achados"])))
+            var_status.set(T("Varredura de %s %s: %d teclas mapeadas. Use 'Exportar mapa...' para guardar uma copia.")
+                           % (nome_de(sc["t"]), T("concluida") if fim else T("parada"), len(sc["achados"])))
 
         def tecla_atalho(e, fn):
             if est["scan"]:
@@ -4228,7 +4572,7 @@ def gui(iniciar_oculto=False):
             est["sel"] = (t, nome)
             idx = mapa_de(t).get(nome, 0)
             est["led"].set(idx)
-            var_mapa_txt.set("Tecla %s (%s)" % (nome, nome_de(t)))
+            var_mapa_txt.set(T("Tecla %s (%s)") % (nome, nome_de(t)))
             marcar_selecao()
             acender(idx)
 
@@ -4237,7 +4581,7 @@ def gui(iniciar_oculto=False):
                 return
             idx = max(0, min(LED_MAX, int(idx)))
             est["led"].set(idx)
-            acender_led(est["sel"][0], idx, "LED %d aceso. Se acendeu outra tecla (ou nenhuma), use - / +." % idx)
+            acender_led(est["sel"][0], idx, T("LED %d aceso. Se acendeu outra tecla (ou nenhuma), use - / +.") % idx)
 
         def passo_led(d):
             acender(int(est["led"].get()) + d)
@@ -4248,7 +4592,7 @@ def gui(iniciar_oculto=False):
             t, nome = est["sel"]
             idx = int(est["led"].get())
             nucleo.guardar_mapa_led(t, nome, idx)
-            var_status.set("%s = LED %d guardado." % (nome, idx))
+            var_status.set(T("%s = LED %d guardado.") % (nome, idx))
             desenhar()
 
         def sem_led():
@@ -4263,7 +4607,7 @@ def gui(iniciar_oculto=False):
                 mapas.setdefault(lay, {})[nome] = None
                 nucleo.salvos[t["chave"]] = dict(cfg, mapas=mapas)
                 salvar_config(nucleo.salvos)
-            var_status.set("%s marcada como sem LED." % nome)
+            var_status.set(T("%s marcada como sem LED.") % nome)
             desenhar()
 
         def terminar_mapa():
@@ -4279,27 +4623,27 @@ def gui(iniciar_oculto=False):
         # ---- exportar / importar o mapa
         def exportar():
             from tkinter import filedialog
-            caminho = filedialog.asksaveasfilename(parent=win, title="Exportar mapa de LEDs",
+            caminho = filedialog.asksaveasfilename(parent=win, title=T("Exportar mapa de LEDs"),
                                                    defaultextension=".json", initialfile="RedragonDuo-mapa-leds.json",
-                                                   filetypes=[("Mapa de LEDs", "*.json")])
+                                                   filetypes=[(T("Mapa de LEDs"), "*.json")])
             if not caminho:
                 return
             itens = [(nome_de(t), layout_de(t), mapa_de(t)) for t in alvos]
             with open(caminho, "w", encoding="utf-8") as f:
                 f.write(exportar_mapas(itens))
-            var_status.set("Mapa exportado para %s" % caminho)
+            var_status.set(T("Mapa exportado para %s") % caminho)
 
         def importar():
             from tkinter import filedialog
-            caminho = filedialog.askopenfilename(parent=win, title="Importar mapa de LEDs",
-                                                 filetypes=[("Mapa de LEDs", "*.json"), ("Todos", "*.*")])
+            caminho = filedialog.askopenfilename(parent=win, title=T("Importar mapa de LEDs"),
+                                                 filetypes=[(T("Mapa de LEDs"), "*.json"), (T("Todos"), "*.*")])
             if not caminho:
                 return
             try:
                 with open(caminho, encoding="utf-8") as f:
                     lidos = ler_arquivo_mapa(f.read())
             except Exception as e:
-                messagebox.showerror(APP_NAME, "Nao consegui ler o mapa:\n%s" % e, parent=win)
+                messagebox.showerror(APP_NAME, T("Nao consegui ler o mapa:\n%s") % e, parent=win)
                 return
             usados, feitos = set(), []
             for nome, lay, leds in lidos:
@@ -4308,9 +4652,9 @@ def gui(iniciar_oculto=False):
                 if cand:
                     nucleo.definir_mapa(cand[0], lay, leds)
                     usados.add(cand[0]["chave"])
-                    feitos.append("%s (%d teclas)" % (nome_de(cand[0]), len(leds)))
+                    feitos.append(T("%s (%d teclas)") % (nome_de(cand[0]), len(leds)))
             desenhar()
-            var_status.set("Mapa importado: %s" % (", ".join(feitos) or "nenhum teclado com o mesmo desenho"))
+            var_status.set(T("Mapa importado: %s") % (", ".join(feitos) or T("nenhum teclado com o mesmo desenho")))
 
         # ---- desenho de cada teclado
         def mudar_layout(t, var):
@@ -4321,7 +4665,7 @@ def gui(iniciar_oculto=False):
 
         for t in alvos:
             v = tk.StringVar(value=NOMES_LAYOUT[layout_de(t)])
-            ttk.Label(rodape_lay, text="Desenho de %s:" % nome_de(t)).pack(side="left")
+            ttk.Label(rodape_lay, text=T("Desenho de %s:") % nome_de(t)).pack(side="left")
             cb = ttk.Combobox(rodape_lay, textvariable=v, values=list(NOMES_LAYOUT.values()), state="readonly", width=20)
             cb.pack(side="left", padx=(4, 16))
             cb.bind("<<ComboboxSelected>>", lambda e, t=t, v=v: mudar_layout(t, v))
@@ -4330,12 +4674,12 @@ def gui(iniciar_oculto=False):
         rodape = ttk.Frame(win, padding=(10, 6, 10, 10))
         rodape.pack(fill="x")
         ttk.Label(rodape, textvariable=var_status, foreground="#555", wraplength=620).pack(side="left")
-        ttk.Button(rodape, text="Aplicar nos teclados", style="Acao.TButton",
+        ttk.Button(rodape, text=T("Aplicar nos teclados"), style="Acao.TButton",
                    command=lambda: enviar_tudo()).pack(side="right")
-        ttk.Button(rodape, text="Fechar", command=lambda: fechar()).pack(side="right", padx=(0, 6))
-        ttk.Button(rodape, text="Mapear LEDs...", command=lambda: iniciar_mapa()).pack(side="right", padx=(0, 6))
-        ttk.Button(rodape, text="Importar mapa...", command=lambda: importar()).pack(side="right", padx=(0, 6))
-        ttk.Button(rodape, text="Exportar mapa...", command=lambda: exportar()).pack(side="right", padx=(0, 6))
+        ttk.Button(rodape, text=T("Fechar"), command=lambda: fechar()).pack(side="right", padx=(0, 6))
+        ttk.Button(rodape, text=T("Mapear LEDs..."), command=lambda: iniciar_mapa()).pack(side="right", padx=(0, 6))
+        ttk.Button(rodape, text=T("Importar mapa..."), command=lambda: importar()).pack(side="right", padx=(0, 6))
+        ttk.Button(rodape, text=T("Exportar mapa..."), command=lambda: exportar()).pack(side="right", padx=(0, 6))
 
         def fechar():
             guardar_rascunho()
@@ -4370,7 +4714,7 @@ def gui(iniciar_oculto=False):
         alvos = nucleo.teclados_na_mesa()
         win = tk.Toplevel(root)
         janela_tm["win"] = win
-        win.title("Teclas e macros - %s" % APP_NAME)
+        win.title(T("Teclas e macros - %s") % APP_NAME)
         win.transient(root)
         abas = ttk.Notebook(win)
         abas.pack(fill="both", expand=True, padx=10, pady=10)
@@ -4378,13 +4722,13 @@ def gui(iniciar_oculto=False):
 
         # ---------- aba 1: teste de teclas
         a1 = ttk.Frame(abas, padding=10)
-        abas.add(a1, text="Teste de teclas")
-        ttk.Label(a1, text="Aperte as teclas (M1-M4, G1-G5...) e veja o que cada uma envia ao Windows. "
-                           "Se nada aparecer, a tecla nao manda nenhuma tecla para o PC.",
+        abas.add(a1, text=T("Teste de teclas"))
+        ttk.Label(a1, text=T("Aperte as teclas (M1-M4, G1-G5...) e veja o que cada uma envia ao Windows. "
+                           "Se nada aparecer, a tecla nao manda nenhuma tecla para o PC."),
                   wraplength=640).pack(anchor="w")
         txt = tk.Text(a1, height=16, width=86, font=("Consolas", 9))
         txt.pack(fill="both", expand=True, pady=(8, 6))
-        ttk.Button(a1, text="Limpar", command=lambda: txt.delete("1.0", "end")).pack(anchor="e")
+        ttk.Button(a1, text=T("Limpar"), command=lambda: txt.delete("1.0", "end")).pack(anchor="e")
         mods = set()
 
         def ouvinte_teste(vk, scan, desceu, injetado):
@@ -4400,7 +4744,7 @@ def gui(iniciar_oculto=False):
                     junto = " + ".join(sorted(m for m in mods if m != nome))
                     linha = "%s  %s %-18s scan 0x%02X%s%s\n" % (
                         time.strftime("%H:%M:%S", time.localtime(t0)), "\u2193" if desceu else "\u2191", nome, scan,
-                        ("   (com %s)" % junto) if (junto and desceu) else "", "  [gerada por programa]" if injetado else "")
+                        (T("   (com %s)") % junto) if (junto and desceu) else "", T("  [gerada por programa]") if injetado else "")
                     txt.insert("end", linha)
                     txt.see("end")
             except queue.Empty:
@@ -4413,42 +4757,42 @@ def gui(iniciar_oculto=False):
 
         # ---------- aba 2: funcoes das teclas
         a2 = ttk.Frame(abas, padding=10)
-        abas.add(a2, text="Funcoes das teclas")
+        abas.add(a2, text=T("Funcoes das teclas"))
         topo2 = ttk.Frame(a2)
         topo2.pack(fill="x")
-        ttk.Label(topo2, text="Teclado:").pack(side="left")
+        ttk.Label(topo2, text=T("Teclado:")).pack(side="left")
         nomes_t = [nucleo.config(t).get("nome") or t["chave"][-12:] for t in alvos]
         var_t = tk.StringVar(value=nomes_t[0] if nomes_t else "")
         ttk.Combobox(topo2, textvariable=var_t, values=nomes_t, state="readonly", width=14).pack(side="left", padx=(4, 10))
-        ttk.Label(topo2, text="Ler do perfil:").pack(side="left")
+        ttk.Label(topo2, text=T("Ler do perfil:")).pack(side="left")
         var_pl = tk.IntVar(value=int(nucleo.config(alvos[0]).get("profile", 1)) if alvos else 1)
         ttk.Spinbox(topo2, from_=1, to=3, textvariable=var_pl, width=3, state="readonly").pack(side="left", padx=(4, 10))
-        ttk.Button(topo2, text="Ler do teclado", style="Acao.TButton", command=lambda: ler()).pack(side="left")
+        ttk.Button(topo2, text=T("Ler do teclado"), style="Acao.TButton", command=lambda: ler()).pack(side="left")
         var_so = tk.BooleanVar(value=True)
-        ttk.Checkbutton(topo2, text="So teclas com funcao", variable=var_so, command=lambda: preencher()).pack(side="left", padx=(10, 0))
+        ttk.Checkbutton(topo2, text=T("So teclas com funcao"), variable=var_so, command=lambda: preencher()).pack(side="left", padx=(10, 0))
 
         tv = ttk.Treeview(a2, columns=("pos", "tecla", "funcao", "orig"), show="headings", height=15)
-        for c, titulo, larg in (("pos", "Posicao", 70), ("tecla", "Tecla (desenho)", 130), ("funcao", "Funcao atual", 230),
-                                ("orig", "Original", 200)):
+        for c, titulo, larg in (("pos", T("Posicao"), 70), ("tecla", T("Tecla (desenho)"), 130), ("funcao", T("Funcao atual"), 230),
+                                ("orig", T("Original"), 200)):
             tv.heading(c, text=titulo)
             tv.column(c, width=larg, anchor="w")
         tv.pack(fill="both", expand=True, pady=8)
         baixo = ttk.Frame(a2)
         baixo.pack(fill="x")
-        ttk.Label(baixo, text="Mudar a selecionada para:").pack(side="left")
+        ttk.Label(baixo, text=T("Mudar a selecionada para:")).pack(side="left")
         funcs = funcoes_teclas()
         var_f = tk.StringVar(value=funcs[0][0])
         ttk.Combobox(baixo, textvariable=var_f, values=[f[0] for f in funcs], state="readonly", width=34).pack(side="left", padx=4)
         var_todos = tk.BooleanVar(value=True)
-        ttk.Checkbutton(baixo, text="Nos 3 perfis", variable=var_todos).pack(side="left", padx=(6, 0))
-        ttk.Button(baixo, text="Gravar", style="Acao.TButton", command=lambda: gravar()).pack(side="left", padx=(6, 0))
-        ttk.Button(baixo, text="Voltar ao original", command=lambda: restaurar()).pack(side="left", padx=(6, 0))
+        ttk.Checkbutton(baixo, text=T("Nos 3 perfis"), variable=var_todos).pack(side="left", padx=(6, 0))
+        ttk.Button(baixo, text=T("Gravar"), style="Acao.TButton", command=lambda: gravar()).pack(side="left", padx=(6, 0))
+        ttk.Button(baixo, text=T("Voltar ao original"), command=lambda: restaurar()).pack(side="left", padx=(6, 0))
         baixo2 = ttk.Frame(a2)
         baixo2.pack(fill="x", pady=(8, 0))
-        ttk.Button(baixo2, text="Preparar G1-G5 para macros (F13-F17)", command=lambda: preparar_g()).pack(side="left")
-        ttk.Button(baixo2, text="M1-M4 so trocam as cores (tirar F9-F12)", command=lambda: desligar_m()).pack(side="left", padx=(8, 0))
-        var_st2 = tk.StringVar(value="Clique em 'Ler do teclado'. As teclas M1-M4 nao tem LED, entao aparecem so "
-                                     "pela posicao: use o Teste de teclas para saber o que cada uma faz.")
+        ttk.Button(baixo2, text=T("Preparar G1-G5 para macros (F13-F17)"), command=lambda: preparar_g()).pack(side="left")
+        ttk.Button(baixo2, text=T("M1-M4 so trocam as cores (tirar F9-F12)"), command=lambda: desligar_m()).pack(side="left", padx=(8, 0))
+        var_st2 = tk.StringVar(value=T("Clique em 'Ler do teclado'. As teclas M1-M4 nao tem LED, entao aparecem so "
+                                     "pela posicao: use o Teste de teclas para saber o que cada uma faz."))
         ttk.Label(a2, textvariable=var_st2, foreground="#555", wraplength=680).pack(anchor="w", pady=(6, 0))
         est = {"codigos": None, "t": None, "p": 1}
 
@@ -4468,7 +4812,7 @@ def gui(iniciar_oculto=False):
             nomes = nomes_por_pos(t)
             orig = (nucleo.config(t).get("keymap_original") or {}).get(str(est["p"]))
             for pos, m in posicoes_teclas_m(orig or cods, nomes).items():
-                nomes[pos] = m + " (sem LED)"
+                nomes[pos] = m + T(" (sem LED)")
             for pos, c in enumerate(cods):
                 if var_so.get() and c == CODIGO_NENHUMA and pos not in nomes:
                     continue
@@ -4481,20 +4825,20 @@ def gui(iniciar_oculto=False):
             if not t:
                 return
             p = int(var_pl.get())
-            var_st2.set("Lendo...")
+            var_st2.set(T("Lendo..."))
             win.update_idletasks()
             try:
                 cods = nucleo.ler_funcoes(t, p)
             except Exception as e:
                 cods = None
-                var_st2.set("Erro ao ler: %s" % e)
+                var_st2.set(T("Erro ao ler: %s") % e)
             if cods is None:
-                var_st2.set("O teclado nao respondeu a leitura das funcoes. Me mande o registro para eu ajustar.")
+                var_st2.set(T("O teclado nao respondeu a leitura das funcoes. Me mande o registro para eu ajustar."))
                 return
             est.update(codigos=cods, t=t, p=p)
             preencher()
-            var_st2.set("Funcoes do perfil %d lidas (%d posicoes). Na primeira leitura o app guarda uma copia "
-                        "como 'original'." % (p, len(cods)))
+            var_st2.set(T("Funcoes do perfil %d lidas (%d posicoes). Na primeira leitura o app guarda uma copia "
+                        "como 'original'.") % (p, len(cods)))
 
         def selecionadas():
             return [int(i) for i in tv.selection()]
@@ -4516,11 +4860,11 @@ def gui(iniciar_oculto=False):
                 return
             pos = selecionadas()
             if not pos:
-                var_st2.set("Selecione uma ou mais linhas na lista.")
+                var_st2.set(T("Selecione uma ou mais linhas na lista."))
                 return
             cod = dict(funcs).get(var_f.get(), CODIGO_NENHUMA)
             gravar_codigos({p: cod for p in pos})
-            var_st2.set("Gravado: %d tecla(s) -> %s." % (len(pos), var_f.get()))
+            var_st2.set(T("Gravado: %d tecla(s) -> %s.") % (len(pos), var_f.get()))
 
         def restaurar():
             if not est["codigos"]:
@@ -4532,12 +4876,12 @@ def gui(iniciar_oculto=False):
                     cods[p] = o
             if cods:
                 gravar_codigos(cods)
-                var_st2.set("%d tecla(s) de volta ao original." % len(cods))
+                var_st2.set(T("%d tecla(s) de volta ao original.") % len(cods))
 
         def preparar_g():
             t = next((x for x in alvos if layout_do(x, nucleo.config(x)) == "diti"), None)
             if not t:
-                var_st2.set("Nenhum Diti (K585) conectado.")
+                var_st2.set(T("Nenhum Diti (K585) conectado."))
                 return
             var_t.set(nomes_t[alvos.index(t)])
             ler()
@@ -4553,12 +4897,12 @@ def gui(iniciar_oculto=False):
             nucleo.salvos["_macros"] = m
             nucleo.salvar()
             carregar_macros()
-            var_st2.set("G1-G5 agora mandam F13-F17. Configure o que cada uma faz na aba Macros.")
+            var_st2.set(T("G1-G5 agora mandam F13-F17. Configure o que cada uma faz na aba Macros."))
 
         def desligar_m():
             t = next((x for x in alvos if layout_do(x, nucleo.config(x)) == "diti"), None)
             if not t:
-                var_st2.set("Nenhum Diti (K585) conectado.")
+                var_st2.set(T("Nenhum Diti (K585) conectado."))
                 return
             var_t.set(nomes_t[alvos.index(t)])
             ler()
@@ -4567,20 +4911,20 @@ def gui(iniciar_oculto=False):
             orig = (nucleo.config(t).get("keymap_original") or {}).get(str(est["p"])) or est["codigos"]
             ms = posicoes_teclas_m(orig, nomes_por_pos(t))
             if not ms:
-                var_st2.set("Nao achei as teclas M1-M4 (posicoes com F9-F12) no mapa de funcoes.")
+                var_st2.set(T("Nao achei as teclas M1-M4 (posicoes com F9-F12) no mapa de funcoes."))
                 return
             gravar_codigos({pos: CODIGO_NENHUMA for pos in ms})
-            var_st2.set("%s: funcao F9-F12 desligada nos 3 perfis (posicoes %s). Se a troca de cores parar de "
-                        "funcionar, selecione as linhas e use 'Voltar ao original'."
+            var_st2.set(T("%s: funcao F9-F12 desligada nos 3 perfis (posicoes %s). Se a troca de cores parar de "
+                        "funcionar, selecione as linhas e use 'Voltar ao original'.")
                         % (", ".join(sorted(ms.values())), ", ".join(map(str, sorted(ms)))))
 
         # ---------- aba 3: macros
         a3 = ttk.Frame(abas, padding=10)
-        abas.add(a3, text="Macros")
-        ttk.Label(a3, text="Teclas F13-F24 (por exemplo, G1-G5 depois de 'Preparar G1-G5') disparam estas acoes. "
-                           "Toda tecla tambem gera o evento 'Tecla de macro' no Home Assistant.",
+        abas.add(a3, text=T("Macros"))
+        ttk.Label(a3, text=T("Teclas F13-F24 (por exemplo, G1-G5 depois de 'Preparar G1-G5') disparam estas acoes. "
+                           "Toda tecla tambem gera o evento 'Tecla de macro' no Home Assistant."),
                   wraplength=680).grid(row=0, column=0, columnspan=5, sticky="w", pady=(0, 8))
-        for c, titulo in enumerate(("Tecla", "Nome", "Acao", "Valor (texto, atalho, programa, perfil ou padrao)")):
+        for c, titulo in enumerate((T("Tecla"), T("Nome"), T("Acao"), T("Valor (texto, atalho, programa, perfil ou padrao)"))):
             ttk.Label(a3, text=titulo, font=("Segoe UI", 9, "bold")).grid(row=1, column=c, sticky="w")
         linhas = {}
         nomes_tipo = list(TIPOS_MACRO.values())
@@ -4592,17 +4936,17 @@ def gui(iniciar_oculto=False):
             ttk.Combobox(a3, textvariable=v_tipo, values=nomes_tipo, state="readonly", width=28).grid(
                 row=r, column=2, sticky="w", padx=2)
             ttk.Entry(a3, textvariable=v_val, width=40).grid(row=r, column=3, sticky="we", padx=2)
-            ttk.Button(a3, text="Testar", width=7, command=lambda k=tecla: testar(k)).grid(row=r, column=4, padx=2)
+            ttk.Button(a3, text=T("Testar"), width=7, command=lambda k=tecla: testar(k)).grid(row=r, column=4, padx=2)
             linhas[tecla] = (v_rot, v_tipo, v_val)
-        ajuda = ("Exemplos: texto 'Bom dia!'; atalho 'ctrl+shift+esc' ou 'win+e'; abrir 'C:\\\\Windows\\\\notepad.exe' "
-                 "ou 'https://...'; perfil '1'; padrao 'Matrix'.")
+        ajuda = (T("Exemplos: texto 'Bom dia!'; atalho 'ctrl+shift+esc' ou 'win+e'; abrir 'C:\\\\Windows\\\\notepad.exe' "
+                 "ou 'https://...'; perfil '1'; padrao 'Matrix'."))
         ttk.Label(a3, text=ajuda, foreground="#555", wraplength=680).grid(row=3 + len(TECLAS_MACRO), column=0, columnspan=5,
                                                                         sticky="w", pady=(8, 0))
         rod3 = ttk.Frame(a3)
         rod3.grid(row=4 + len(TECLAS_MACRO), column=0, columnspan=5, sticky="e", pady=(8, 0))
         var_st3 = tk.StringVar()
         ttk.Label(rod3, textvariable=var_st3, foreground="#555").pack(side="left", padx=(0, 10))
-        ttk.Button(rod3, text="Salvar macros", style="Acao.TButton", command=lambda: salvar_macros()).pack(side="left")
+        ttk.Button(rod3, text=T("Salvar macros"), style="Acao.TButton", command=lambda: salvar_macros()).pack(side="left")
 
         def carregar_macros():
             m = nucleo.salvos.get("_macros") or {}
@@ -4634,12 +4978,12 @@ def gui(iniciar_oculto=False):
             nucleo.salvar()
             if m:
                 gancho.iniciar()
-            var_st3.set("Macros salvas (%d)." % len(m))
+            var_st3.set(T("Macros salvas (%d).") % len(m))
 
         def testar(tecla):
             m = ler_linhas()
             nucleo.salvos["_macros"] = dict(nucleo.salvos.get("_macros") or {}, **({tecla: m[tecla]} if tecla in m else {}))
-            var_st3.set("Testando %s em 2 segundos (clique onde o texto deve aparecer)..." % tecla)
+            var_st3.set(T("Testando %s em 2 segundos (clique onde o texto deve aparecer)...") % tecla)
             root.after(2000, lambda: threading.Thread(target=macros.disparar, args=(tecla,), daemon=True).start())
 
         carregar_macros()
@@ -4652,7 +4996,7 @@ def gui(iniciar_oculto=False):
             janela_tm["win"] = None
             win.destroy()
         win.protocol("WM_DELETE_WINDOW", fechar)
-        ttk.Button(win, text="Fechar", command=fechar).pack(anchor="e", padx=10, pady=(0, 10))
+        ttk.Button(win, text=T("Fechar"), command=fechar).pack(anchor="e", padx=10, pady=(0, 10))
         try:
             abas.select(aba)
         except Exception:
@@ -4663,7 +5007,7 @@ def gui(iniciar_oculto=False):
         c = dict(BLOQUEIO_PADRAO)
         c.update(nucleo.salvos.get("_bloqueio", {}))
         w = tk.Toplevel(root)
-        w.title("Automações")
+        w.title(T("Automações"))
         w.transient(root)
         w.resizable(False, False)
         caixa = ttk.Frame(w, padding=12)
@@ -4673,51 +5017,51 @@ def gui(iniciar_oculto=False):
 
         # --- aba 1: bloqueio do Windows
         a1 = ttk.Frame(abas, padding=12)
-        abas.add(a1, text="  Bloqueio do Windows  ")
+        abas.add(a1, text=T("  Bloqueio do Windows  "))
         v_ativo = tk.BooleanVar(value=c["ativo"])
         v_desb = tk.IntVar(value=int(c["perfil_desbloqueado"]))
         v_bloq = tk.IntVar(value=int(c["perfil_bloqueado"]))
         v_desl = tk.BooleanVar(value=bool(c["no_desligar"]))
-        ttk.Checkbutton(a1, text="Trocar o perfil dos teclados quando o Windows bloquear e desbloquear",
+        ttk.Checkbutton(a1, text=T("Trocar o perfil dos teclados quando o Windows bloquear e desbloquear"),
                         variable=v_ativo).grid(row=0, column=0, columnspan=2, sticky="w")
-        ttk.Label(a1, text="Perfil com o PC desbloqueado:").grid(row=1, column=0, sticky="w", pady=(10, 2))
+        ttk.Label(a1, text=T("Perfil com o PC desbloqueado:")).grid(row=1, column=0, sticky="w", pady=(10, 2))
         ttk.Spinbox(a1, from_=1, to=3, textvariable=v_desb, width=4, state="readonly").grid(
             row=1, column=1, sticky="w", pady=(10, 2))
-        ttk.Label(a1, text="Perfil com o PC bloqueado:").grid(row=2, column=0, sticky="w", pady=2)
+        ttk.Label(a1, text=T("Perfil com o PC bloqueado:")).grid(row=2, column=0, sticky="w", pady=2)
         ttk.Spinbox(a1, from_=1, to=3, textvariable=v_bloq, width=4, state="readonly").grid(
             row=2, column=1, sticky="w")
-        ttk.Checkbutton(a1, text="Ao desligar ou reiniciar o Windows, deixar os teclados no perfil bloqueado",
+        ttk.Checkbutton(a1, text=T("Ao desligar ou reiniciar o Windows, deixar os teclados no perfil bloqueado"),
                         variable=v_desl).grid(row=3, column=0, columnspan=2, sticky="w", pady=(12, 0))
-        ttk.Label(a1, text="Os teclados guardam o perfil ativo: na próxima vez que o PC ligar,\n"
-                           "eles já sobem no perfil bloqueado (inclusive na tela de login).",
+        ttk.Label(a1, text=T("Os teclados guardam o perfil ativo: na próxima vez que o PC ligar,\n"
+                           "eles já sobem no perfil bloqueado (inclusive na tela de login)."),
                   style="Dica.TLabel").grid(row=4, column=0, columnspan=2, sticky="w", padx=(20, 0))
         estado = monitor.estado
-        ttk.Label(a1, text="Estado agora: %s" % ("desconhecido" if estado is None else
-                                                  ("bloqueado" if estado else "desbloqueado")),
+        ttk.Label(a1, text=T("Estado agora: %s") % (T("desconhecido") if estado is None else
+                                                  (T("bloqueado") if estado else T("desbloqueado"))),
                   style="Dica.TLabel").grid(row=5, column=0, columnspan=2, sticky="w", pady=(12, 0))
 
         # --- aba 2: perfis
         a2 = ttk.Frame(abas, padding=12)
-        abas.add(a2, text="  Perfis  ")
+        abas.add(a2, text=T("  Perfis  "))
         nomes = nomes_mestre()
-        v_mestre = tk.StringVar(value=nome_mestre_atual() or "(ninguém)")
-        ttk.Label(a2, text="Os outros teclados seguem o perfil do:").grid(row=0, column=0, sticky="w")
+        v_mestre = tk.StringVar(value=nome_mestre_atual() or T("(ninguém)"))
+        ttk.Label(a2, text=T("Os outros teclados seguem o perfil do:")).grid(row=0, column=0, sticky="w")
         ttk.Combobox(a2, textvariable=v_mestre, values=list(nomes), state="readonly", width=18).grid(
             row=0, column=1, sticky="w", padx=(8, 0))
-        ttk.Label(a2, text="Ao apertar um botão de perfil nesse teclado, os outros vão para o mesmo perfil.\n"
-                           "Os perfis 1 a 3 são espelhados (o Mitra não tem o perfil 4).",
+        ttk.Label(a2, text=T("Ao apertar um botão de perfil nesse teclado, os outros vão para o mesmo perfil.\n"
+                           "Os perfis 1 a 3 são espelhados (o Mitra não tem o perfil 4)."),
                   style="Dica.TLabel").grid(row=1, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
         # --- aba 3: sincronizacao
         a3 = ttk.Frame(abas, padding=12)
-        abas.add(a3, text="  Sincronização  ")
+        abas.add(a3, text=T("  Sincronização  "))
         v_sync = tk.IntVar(value=int(var_auto_sync.get()))
-        ttk.Label(a3, text="Ressincronizar os efeitos a cada").grid(row=0, column=0, sticky="w")
+        ttk.Label(a3, text=T("Ressincronizar os efeitos a cada")).grid(row=0, column=0, sticky="w")
         ttk.Spinbox(a3, from_=0, to=240, increment=5, textvariable=v_sync, width=5).grid(
             row=0, column=1, sticky="w", padx=6)
-        ttk.Label(a3, text="minutos (0 = não ressincronizar)").grid(row=0, column=2, sticky="w")
-        ttk.Label(a3, text="Cada teclado roda o efeito com o próprio relógio e eles se separam com o tempo.\n"
-                           "Use o mesmo efeito e a mesma velocidade nos dois.",
+        ttk.Label(a3, text=T("minutos (0 = não ressincronizar)")).grid(row=0, column=2, sticky="w")
+        ttk.Label(a3, text=T("Cada teclado roda o efeito com o próprio relógio e eles se separam com o tempo.\n"
+                           "Use o mesmo efeito e a mesma velocidade nos dois."),
                   style="Dica.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 0))
 
         abas.select(aba)
@@ -4740,19 +5084,19 @@ def gui(iniciar_oculto=False):
             espelho.reiniciar()
             ponte.publicar_bloqueio()
             atualizar_status()
-            _escrever_log("Automações salvas.")
+            _escrever_log(T("Automações salvas."))
             w.destroy()
 
         bf = ttk.Frame(caixa)
         bf.pack(fill="x", pady=(12, 0))
-        ttk.Button(bf, text="Cancelar", command=w.destroy).pack(side="right")
-        ttk.Button(bf, text="Salvar", style="Acao.TButton", command=salvar).pack(side="right", padx=6)
+        ttk.Button(bf, text=T("Cancelar"), command=w.destroy).pack(side="right")
+        ttk.Button(bf, text=T("Salvar"), style="Acao.TButton", command=salvar).pack(side="right", padx=6)
         w.grab_set()
 
     def janela_mqtt():
         c = mqtt_config(nucleo.salvos)
         w = tk.Toplevel(root)
-        w.title("MQTT / Home Assistant")
+        w.title(T("MQTT / Home Assistant"))
         w.transient(root)
         w.resizable(False, False)
         fr = ttk.Frame(w, padding=12)
@@ -4770,31 +5114,31 @@ def gui(iniciar_oculto=False):
             "aplicar_ao_iniciar": tk.BooleanVar(value=c["aplicar_ao_iniciar"]),
         }
         linhas = [
-            ("Servidor (IP ou nome):", "host", {}), ("Porta:", "porta", {"width": 8}),
-            ("Usuario:", "usuario", {}), ("Senha:", "senha", {"show": "*"}),
-            ("Prefixo do Discovery:", "prefixo_discovery", {}), ("Topico base:", "topico_base", {}),
+            (T("Servidor (IP ou nome):"), "host", {}), (T("Porta:"), "porta", {"width": 8}),
+            (T("Usuario:"), "usuario", {}), (T("Senha:"), "senha", {"show": "*"}),
+            (T("Prefixo do Discovery:"), "prefixo_discovery", {}), (T("Topico base:"), "topico_base", {}),
         ]
-        ttk.Checkbutton(fr, text="Ativar integracao com o Home Assistant (MQTT)",
+        ttk.Checkbutton(fr, text=T("Ativar integracao com o Home Assistant (MQTT)"),
                         variable=v["ativo"]).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 8))
         for i, (rot, k, extra) in enumerate(linhas, 1):
             ttk.Label(fr, text=rot).grid(row=i, column=0, sticky="w", pady=2)
             ttk.Entry(fr, textvariable=v[k], width=extra.get("width", 30),
                       show=extra.get("show", "")).grid(row=i, column=1, sticky="w", pady=2)
         n = len(linhas) + 1
-        ttk.Checkbutton(fr, text="Usar TLS (normalmente porta 8883)", variable=v["tls"]).grid(
+        ttk.Checkbutton(fr, text=T("Usar TLS (normalmente porta 8883)"), variable=v["tls"]).grid(
             row=n, column=0, columnspan=2, sticky="w", pady=(8, 0))
-        ttk.Checkbutton(fr, text="Aceitar certificado nao verificado (autoassinado)",
+        ttk.Checkbutton(fr, text=T("Aceitar certificado nao verificado (autoassinado)"),
                         variable=v["tls_inseguro"]).grid(row=n + 1, column=0, columnspan=2, sticky="w")
-        ttk.Label(fr, text="Para iniciar com o Windows: menu Configurações > Iniciar com o Windows.",
+        ttk.Label(fr, text=T("Para iniciar com o Windows: menu Configurações > Iniciar com o Windows."),
                   style="Dica.TLabel").grid(row=n + 3, column=0, columnspan=2, sticky="w", pady=(4, 0))
-        ttk.Label(fr, text="A senha fica guardada criptografada para o seu usuario do Windows.",
+        ttk.Label(fr, text=T("A senha fica guardada criptografada para o seu usuario do Windows."),
                   foreground="#666").grid(row=n + 4, column=0, columnspan=2, sticky="w", pady=(8, 0))
 
         def salvar():
             try:
                 porta = int(v["porta"].get())
             except ValueError:
-                messagebox.showerror(APP_NAME, "Porta invalida.", parent=w)
+                messagebox.showerror(APP_NAME, T("Porta invalida."), parent=w)
                 return
             novo = {k: (x.get() if not isinstance(x, tk.StringVar) else x.get().strip()) for k, x in v.items()}
             novo["porta"] = porta
@@ -4809,31 +5153,31 @@ def gui(iniciar_oculto=False):
 
         bf = ttk.Frame(fr)
         bf.grid(row=n + 5, column=0, columnspan=2, sticky="e", pady=(12, 0))
-        ttk.Button(bf, text="Cancelar", command=w.destroy).pack(side="right")
-        ttk.Button(bf, text="Salvar e conectar", command=salvar).pack(side="right", padx=6)
+        ttk.Button(bf, text=T("Cancelar"), command=w.destroy).pack(side="right")
+        ttk.Button(bf, text=T("Salvar e conectar"), command=salvar).pack(side="right", padx=6)
         w.grab_set()
 
     def iniciar_ponte():
         try:
             ponte.iniciar()
         except ImportError:
-            _escrever_log("Biblioteca paho-mqtt nao encontrada (pip install paho-mqtt).")
+            _escrever_log(T("Biblioteca paho-mqtt nao encontrada (pip install paho-mqtt)."))
         except Exception as e:
-            _escrever_log("MQTT: nao consegui iniciar: %s" % e)
+            _escrever_log(T("MQTT: nao consegui iniciar: %s") % e)
 
     # ------------------------------------------------------------------ barra de ferramentas
-    ttk.Button(topo, text="Atualizar teclados", style="Acao.TButton", command=lambda: montar()).pack(side="left")
-    ttk.Button(topo, text="Aplicar em todos", style="Acao.TButton",
+    ttk.Button(topo, text=T("Atualizar teclados"), style="Acao.TButton", command=lambda: montar()).pack(side="left")
+    ttk.Button(topo, text=T("Aplicar em todos"), style="Acao.TButton",
                command=lambda: aplicar_todos()).pack(side="left", padx=(6, 0))
-    ttk.Button(topo, text="Sincronizar efeitos", style="Acao.TButton",
+    ttk.Button(topo, text=T("Sincronizar efeitos"), style="Acao.TButton",
                command=lambda: sincronizar()).pack(side="left", padx=(6, 0))
-    ttk.Button(topo, text="Cores por tecla...", style="Acao.TButton",
+    ttk.Button(topo, text=T("Cores por tecla..."), style="Acao.TButton",
                command=lambda: janela_teclas()).pack(side="left", padx=(6, 0))
-    ttk.Button(topo, text="Teclas e macros...", style="Acao.TButton",
+    ttk.Button(topo, text=T("Teclas e macros..."), style="Acao.TButton",
                command=lambda: janela_teclas_macros()).pack(side="left", padx=(6, 0))
-    ttk.Button(topo, text="Automações...", style="Acao.TButton",
+    ttk.Button(topo, text=T("Automações..."), style="Acao.TButton",
                command=lambda: janela_automacoes()).pack(side="right")
-    ttk.Button(topo, text="MQTT / Home Assistant...", style="Acao.TButton",
+    ttk.Button(topo, text=T("MQTT / Home Assistant..."), style="Acao.TButton",
                command=lambda: janela_mqtt()).pack(side="right", padx=(0, 6))
 
     # ------------------------------------------------------------------ barra de status
@@ -4845,11 +5189,11 @@ def gui(iniciar_oculto=False):
     for v_st in (var_st_perfil, var_st_bloq, var_st_inicio):
         ttk.Separator(status_bar, orient="vertical").pack(side="left", fill="y", pady=2)
         ttk.Label(status_bar, textvariable=v_st).pack(side="left", padx=10)
-    ttk.Label(status_bar, text="versão %s" % APP_VERSION, foreground="#888").pack(side="right", padx=8)
+    ttk.Label(status_bar, text=T("versão %s") % APP_VERSION, foreground="#888").pack(side="right", padx=8)
     var_inicio = tk.BooleanVar(value=False)
 
     def nomes_mestre():
-        nomes = {"(ninguém)": ""}
+        nomes = {T("(ninguém)"): ""}
         for t in nucleo.teclados:
             if t["tipo"] == "sonix":
                 nomes[nucleo.config(t).get("nome") or t["chave"][-8:]] = t["chave"]
@@ -4863,13 +5207,13 @@ def gui(iniciar_oculto=False):
 
     def atualizar_status():
         mest = nome_mestre_atual()
-        var_st_perfil.set("Perfil segue: %s" % (mest or "ninguém"))
+        var_st_perfil.set(T("Perfil segue: %s") % (mest or T("ninguém")))
         c = dict(BLOQUEIO_PADRAO)
         c.update(nucleo.salvos.get("_bloqueio", {}))
-        var_st_bloq.set("Bloqueio: %s" % ("desbloqueado %d / bloqueado %d" % (c["perfil_desbloqueado"],
+        var_st_bloq.set(T("Bloqueio: %s") % (T("desbloqueado %d / bloqueado %d") % (c["perfil_desbloqueado"],
                                                                              c["perfil_bloqueado"])
                                           if c["ativo"] else "desligado"))
-        var_st_inicio.set("Iniciar com o Windows: %s" % ("sim" if var_inicio.get() else "não"))
+        var_st_inicio.set(T("Iniciar com o Windows: %s") % (T("sim") if var_inicio.get() else T("não")))
 
     atualizar_combo_mestre = atualizar_status   # nome antigo, usado ao montar a lista
 
@@ -4878,10 +5222,10 @@ def gui(iniciar_oculto=False):
         desejado = bool(var_inicio.get())
         var_inicio.set(not desejado)            # so muda de verdade depois de confirmado
         if os.name != "nt" or not getattr(sys, "frozen", False):
-            messagebox.showinfo(APP_NAME, "Disponível só no RedragonDuo.exe, no Windows.", parent=root)
+            messagebox.showinfo(APP_NAME, T("Disponível só no RedragonDuo.exe, no Windows."), parent=root)
             return
-        _escrever_log("%s o início com o Windows - confirme o pedido de permissão do Windows..."
-                      % ("Ativando" if desejado else "Desativando"))
+        _escrever_log(T("%s o início com o Windows - confirme o pedido de permissão do Windows...")
+                      % (T("Ativando") if desejado else T("Desativando")))
 
         def trabalho():
             try:
@@ -4899,22 +5243,22 @@ def gui(iniciar_oculto=False):
         var_inicio.set(existe)
         atualizar_status()
         if ok and existe == desejado:
-            _escrever_log("Início com o Windows %s." % ("ativado (abre logo após o login)" if existe else
-                                                         "desativado"))
+            _escrever_log(T("Início com o Windows %s.") % (T("ativado (abre logo após o login)") if existe else
+                                                         T("desativado")))
             antigos = atalhos_inicializar_antigos() if existe else []
             if antigos and messagebox.askyesno(
-                    APP_NAME, "Encontrei atalho(s) antigo(s) do Redragon Duo na pasta Inicializar:\n\n%s\n\n"
-                              "Eles não são mais necessários. Remover?"
+                    APP_NAME, T("Encontrei atalho(s) antigo(s) do Redragon Duo na pasta Inicializar:\n\n%s\n\n"
+                              "Eles não são mais necessários. Remover?")
                               % "\n".join(os.path.basename(x) for x in antigos), parent=root):
                 for x in antigos:
                     try:
                         os.remove(x)
-                        _escrever_log("Atalho antigo removido: %s" % os.path.basename(x))
+                        _escrever_log(T("Atalho antigo removido: %s") % os.path.basename(x))
                     except OSError as e:
-                        _escrever_log("Não consegui remover %s: %s" % (os.path.basename(x), e))
+                        _escrever_log(T("Não consegui remover %s: %s") % (os.path.basename(x), e))
         else:
-            messagebox.showwarning(APP_NAME, "Não foi possível %s o início com o Windows.\n\n%s"
-                                   % ("ativar" if desejado else "desativar", msg or "Tente de novo."),
+            messagebox.showwarning(APP_NAME, T("Não foi possível %s o início com o Windows.\n\n%s")
+                                   % ("ativar" if desejado else "desativar", msg or T("Tente de novo.")),
                                    parent=root)
 
     # ------------------------------------------------------------------ menus
@@ -4925,55 +5269,66 @@ def gui(iniciar_oculto=False):
             messagebox.showerror(APP_NAME, str(e), parent=root)
 
     def dicas():
-        messagebox.showinfo("Dicas de uso", (
-            "- Feche os apps oficiais da Redragon (inclusive o ícone perto do relógio) antes de usar.\n"
+        messagebox.showinfo(T("Dicas de uso"), (
+            T("- Feche os apps oficiais da Redragon (inclusive o ícone perto do relógio) antes de usar.\n"
             "- Identificar: o teclado do painel pisca em branco por 2 segundos.\n"
             "- As setas no painel mudam a ordem dos teclados na janela.\n"
             "- Cada teclado tem 3 perfis: escolha o perfil no painel, ajuste e clique em Aplicar.\n"
             "- Fechar a janela só esconde o app; ele continua na bandeja (e no Home Assistant).\n"
-            "- Para sair de vez: Arquivo > Sair, ou botão direito no ícone da bandeja."), parent=root)
+            "- Para sair de vez: Arquivo > Sair, ou botão direito no ícone da bandeja.")), parent=root)
 
     def sobre():
-        messagebox.showinfo("Sobre o %s" % APP_NAME, (
-            "%s %s\n\nConfigura a iluminação de vários teclados Redragon ao mesmo tempo, com integração "
+        messagebox.showinfo(T("Sobre o %s") % APP_NAME, (
+            T("%s %s\n\nConfigura a iluminação de vários teclados Redragon ao mesmo tempo, com integração "
             "ao Home Assistant por MQTT.\n\nProtocolo baseado no projeto open source rgb_keyboard "
-            "(dokutan), licença GPL-3.0.\nCódigo: github.com/%s" % (APP_NAME, APP_VERSION, UPDATE_REPO)),
+            "(dokutan), licença GPL-3.0.\nCódigo: github.com/%s") % (APP_NAME, APP_VERSION, UPDATE_REPO)),
             parent=root)
 
     barra_menu = tk.Menu(root)
     m_arq = tk.Menu(barra_menu, tearoff=0)
-    m_arq.add_command(label="Atualizar lista de teclados", accelerator="F5", command=lambda: montar())
-    m_arq.add_command(label="Aplicar em todos", command=lambda: aplicar_todos())
-    m_arq.add_command(label="Sincronizar efeitos", command=lambda: sincronizar())
+    m_arq.add_command(label=T("Atualizar lista de teclados"), accelerator="F5", command=lambda: montar())
+    m_arq.add_command(label=T("Aplicar em todos"), command=lambda: aplicar_todos())
+    m_arq.add_command(label=T("Sincronizar efeitos"), command=lambda: sincronizar())
     m_arq.add_separator()
-    m_arq.add_command(label="Esconder na bandeja", command=lambda: fechar_janela())
-    m_arq.add_command(label="Sair", command=lambda: sair())
-    barra_menu.add_cascade(label="Arquivo", menu=m_arq)
+    m_arq.add_command(label=T("Esconder na bandeja"), command=lambda: fechar_janela())
+    m_arq.add_command(label=T("Sair"), command=lambda: sair())
+    barra_menu.add_cascade(label=T("Arquivo"), menu=m_arq)
     m_cfg = tk.Menu(barra_menu, tearoff=0)
-    m_cfg.add_command(label="MQTT / Home Assistant...", command=lambda: janela_mqtt())
-    m_cfg.add_command(label="Automações...", command=lambda: janela_automacoes(0))
-    m_cfg.add_command(label="Perfil espelhado...", command=lambda: janela_automacoes(1))
-    m_cfg.add_command(label="Ressincronização automática...", command=lambda: janela_automacoes(2))
+    m_cfg.add_command(label=T("MQTT / Home Assistant..."), command=lambda: janela_mqtt())
+    m_cfg.add_command(label=T("Automações..."), command=lambda: janela_automacoes(0))
+    m_cfg.add_command(label=T("Perfil espelhado..."), command=lambda: janela_automacoes(1))
+    m_cfg.add_command(label=T("Ressincronização automática..."), command=lambda: janela_automacoes(2))
     m_cfg.add_separator()
-    m_cfg.add_checkbutton(label="Iniciar com o Windows", variable=var_inicio, command=alternar_inicio)
-    barra_menu.add_cascade(label="Configurações", menu=m_cfg)
+    m_cfg.add_checkbutton(label=T("Iniciar com o Windows"), variable=var_inicio, command=alternar_inicio)
+    m_idioma = tk.Menu(m_cfg, tearoff=0)
+    var_idioma = tk.StringVar(value=nucleo.salvos.get("_idioma", "auto"))
+
+    def mudar_idioma():
+        nucleo.salvos["_idioma"] = var_idioma.get()
+        nucleo.salvar()
+        if messagebox.askyesno(APP_NAME, T("O idioma muda quando o app abrir de novo. Reiniciar agora?"), parent=root):
+            reiniciar_app()
+    for valor, rotulo in (("auto", T("Automático (do Windows)")), ("pt", "Português"), ("en", "English")):
+        m_idioma.add_radiobutton(label=rotulo, value=valor, variable=var_idioma, command=mudar_idioma)
+    m_cfg.add_cascade(label=T("Idioma / Language"), menu=m_idioma)
+    barra_menu.add_cascade(label=T("Configurações"), menu=m_cfg)
     m_fer = tk.Menu(barra_menu, tearoff=0)
-    m_fer.add_command(label="Cores por tecla...", command=lambda: janela_teclas())
-    m_fer.add_command(label="Teclas e macros...", command=lambda: janela_teclas_macros())
-    m_fer.add_command(label="Diagnóstico de dispositivos USB", command=lambda: fazer_diagnostico())
+    m_fer.add_command(label=T("Cores por tecla..."), command=lambda: janela_teclas())
+    m_fer.add_command(label=T("Teclas e macros..."), command=lambda: janela_teclas_macros())
+    m_fer.add_command(label=T("Diagnóstico de dispositivos USB"), command=lambda: fazer_diagnostico())
     m_fer.add_separator()
-    m_fer.add_command(label="Abrir pasta de configuração",
+    m_fer.add_command(label=T("Abrir pasta de configuração"),
                       command=lambda: abrir_pasta(os.path.dirname(_config_path())))
-    m_fer.add_command(label="Abrir pasta do programa",
+    m_fer.add_command(label=T("Abrir pasta do programa"),
                       command=lambda: abrir_pasta(os.path.dirname(os.path.abspath(
                           sys.executable if getattr(sys, "frozen", False) else __file__))))
-    barra_menu.add_cascade(label="Ferramentas", menu=m_fer)
+    barra_menu.add_cascade(label=T("Ferramentas"), menu=m_fer)
     m_aj = tk.Menu(barra_menu, tearoff=0)
-    m_aj.add_command(label="Verificar atualizações", command=lambda: checar_atualizacao(manual=True))
-    m_aj.add_command(label="Dicas de uso", command=dicas)
+    m_aj.add_command(label=T("Verificar atualizações"), command=lambda: checar_atualizacao(manual=True))
+    m_aj.add_command(label=T("Dicas de uso"), command=dicas)
     m_aj.add_separator()
-    m_aj.add_command(label="Sobre o %s" % APP_NAME, command=sobre)
-    barra_menu.add_cascade(label="Ajuda", menu=m_aj)
+    m_aj.add_command(label=T("Sobre o %s") % APP_NAME, command=sobre)
+    barra_menu.add_cascade(label=T("Ajuda"), menu=m_aj)
     root.config(menu=barra_menu)
     root.bind("<F5>", lambda _e: montar())
 
@@ -4985,6 +5340,14 @@ def gui(iniciar_oculto=False):
         root.deiconify()
         root.lift()
         root.focus_force()
+
+    def reiniciar_app():
+        """Abre o app de novo (depois que este fechar) e sai."""
+        if getattr(sys, "frozen", False) and sys.platform == "win32":
+            import subprocess
+            subprocess.Popen('cmd /c ping -n 3 127.0.0.1 >nul & start "" "%s"' % sys.executable,
+                             creationflags=0x08000000)
+        sair()
 
     def sair():
         if saindo["v"]:
@@ -5009,16 +5372,16 @@ def gui(iniciar_oculto=False):
     try:
         import pystray
         menu = pystray.Menu(
-            pystray.MenuItem("Abrir", lambda i, it: fila.put(("abrir",)), default=True),
-            pystray.MenuItem("Aplicar configuracao salva", lambda i, it: fila.put(("aplicar_salvos",))),
-            pystray.MenuItem("Verificar atualizacoes", lambda i, it: fila.put(("checar_atualizacao",))),
-            pystray.MenuItem("Sair", lambda i, it: fila.put(("sair",))),
+            pystray.MenuItem(T("Abrir"), lambda i, it: fila.put(("abrir",)), default=True),
+            pystray.MenuItem(T("Aplicar configuracao salva"), lambda i, it: fila.put(("aplicar_salvos",))),
+            pystray.MenuItem(T("Verificar atualizacoes"), lambda i, it: fila.put(("checar_atualizacao",))),
+            pystray.MenuItem(T("Sair"), lambda i, it: fila.put(("sair",))),
         )
         icone["obj"] = pystray.Icon("RedragonDuo", _icone_bandeja(), APP_NAME, menu)
         icone["obj"].run_detached()
     except Exception as e:
         icone["obj"] = None
-        _escrever_log("Icone de bandeja indisponivel (%s). Fechar a janela encerra o app." % e)
+        _escrever_log(T("Icone de bandeja indisponivel (%s). Fechar a janela encerra o app.") % e)
 
     root.protocol("WM_DELETE_WINDOW", fechar_janela)
 
@@ -5031,8 +5394,8 @@ def gui(iniciar_oculto=False):
                 if tipo == "log":
                     _escrever_log(ev[1])
                 elif tipo == "status":
-                    var_status.set("MQTT: conectado" if ev[1] else
-                                   ("MQTT: reconectando..." if ponte.cli else "MQTT: desligado"))
+                    var_status.set(T("MQTT: conectado") if ev[1] else
+                                   (T("MQTT: reconectando...") if ponte.cli else T("MQTT: desligado")))
                     lbl_status.configure(foreground="#080" if ev[1] else "#888")
                 elif tipo == "mudou" and ev[2] != "gui":
                     for p in paineis:
@@ -5042,7 +5405,7 @@ def gui(iniciar_oculto=False):
                     oferecer_atualizacao(ev[1], ev[2], ev[3])
                 elif tipo == "instalar":
                     try:
-                        _escrever_log("Download conferido (SHA-256 ok). Instalando e reiniciando...")
+                        _escrever_log(T("Download conferido (SHA-256 ok). Instalando e reiniciando..."))
                         with nucleo.trava:
                             nucleo.salvos["_atualizacao_pendente"] = ev[3]
                             nucleo.salvar()
@@ -5051,10 +5414,10 @@ def gui(iniciar_oculto=False):
                         return
                     except Exception as e:
                         atualizando["v"] = False
-                        messagebox.showerror(APP_NAME, "Nao consegui instalar a atualizacao:\n%s" % e)
+                        messagebox.showerror(APP_NAME, T("Nao consegui instalar a atualizacao:\n%s") % e)
                 elif tipo == "falha_atualizacao":
                     atualizando["v"] = False
-                    messagebox.showerror(APP_NAME, "Falha ao baixar a atualizacao:\n%s" % ev[1])
+                    messagebox.showerror(APP_NAME, T("Falha ao baixar a atualizacao:\n%s") % ev[1])
                 elif tipo == "inicio":
                     resultado_inicio(ev[1], ev[2], ev[3])
                 elif tipo == "inicio_estado":
@@ -5081,14 +5444,14 @@ def gui(iniciar_oculto=False):
     # Ao abrir, so LE o estado dos teclados (eles guardam a propria configuracao).
     # Gravar a config salva aqui podia escrever as cores de um perfil dentro de outro.
     lidos = nucleo.ler_estado_teclados()
-    _escrever_log("Estado lido de %d teclado(s)." % lidos)
+    _escrever_log(T("Estado lido de %d teclado(s).") % lidos)
     if c["ativo"]:
         iniciar_ponte()
     agendar_sync()
     atualizar_status()
     ler_inicio()
     verificar_resultado_atualizacao()
-    _escrever_log("Dica: feche os apps oficiais da Redragon (inclusive o ícone perto do relógio) antes de usar.")
+    _escrever_log(T("Dica: feche os apps oficiais da Redragon (inclusive o ícone perto do relógio) antes de usar."))
     espelho.iniciar()
     monitor.iniciar()
     desligamento.iniciar()
@@ -5130,7 +5493,7 @@ def verificar_atualizacao(timeout=8):
         info = json.loads(r.read().decode("utf-8"))
     for campo in ("versao", "sha256"):
         if campo not in info:
-            raise ValueError("version.json sem o campo '%s'" % campo)
+            raise ValueError(T("version.json sem o campo '%s'") % campo)
     return info if versao_tupla(info["versao"]) > versao_tupla(APP_VERSION) else None
 
 
@@ -5170,17 +5533,17 @@ def baixar_atualizacao(info, progresso=None, pasta=None):
             if progresso:
                 progresso(total, info.get("tamanho"))
     if h.hexdigest().lower() != str(info["sha256"]).lower():
-        raise RuntimeError("o arquivo baixado nao confere com o SHA-256 publicado. "
-                           "O GitHub pode estar atualizando - tente de novo em alguns minutos.")
+        raise RuntimeError(T("o arquivo baixado nao confere com o SHA-256 publicado. "
+                           "O GitHub pode estar atualizando - tente de novo em alguns minutos."))
     with zipfile.ZipFile(arq) as z:
         for nome in z.namelist():
             partes = nome.replace("\\", "/").split("/")
             if nome.startswith(("/", "\\")) or ".." in partes or ":" in partes[0]:
-                raise RuntimeError("pacote com caminho invalido: %s" % nome)
+                raise RuntimeError(T("pacote com caminho invalido: %s") % nome)
         z.extractall(pasta)
     origem = os.path.join(pasta, "RedragonDuo")
     if not os.path.isfile(os.path.join(origem, "RedragonDuo.exe")):
-        raise RuntimeError("o pacote nao contem RedragonDuo\\RedragonDuo.exe")
+        raise RuntimeError(T("o pacote nao contem RedragonDuo\\RedragonDuo.exe"))
     return pasta, origem
 
 
@@ -5242,7 +5605,7 @@ def instalar_atualizacao(pasta, origem, versao="", bandeja=False):
     """Dispara o script de instalacao (o app deve fechar logo em seguida)."""
     import subprocess
     if not getattr(sys, "frozen", False):
-        raise RuntimeError("a atualizacao automatica so funciona no RedragonDuo.exe")
+        raise RuntimeError(T("a atualizacao automatica so funciona no RedragonDuo.exe"))
     destino = os.path.dirname(os.path.abspath(sys.executable))
     bat = os.path.join(pasta, "instalar.bat")
     with open(bat, "w", encoding="mbcs" if os.name == "nt" else "utf-8") as f:
@@ -5316,9 +5679,9 @@ def tarefa_configurar(ativar):
         r = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", comando],
                            capture_output=True, text=True, creationflags=SEM_JANELA, timeout=180)
         if r.returncode == 1223:
-            return False, "A permissao de administrador foi negada."
+            return False, T("A permissao de administrador foi negada.")
         if r.returncode != 0:
-            return False, (r.stderr or r.stdout or "codigo %d" % r.returncode).strip()[:300]
+            return False, (r.stderr or r.stdout or T("codigo %d") % r.returncode).strip()[:300]
         return True, ""
     finally:
         shutil.rmtree(pasta, ignore_errors=True)
@@ -5343,11 +5706,11 @@ def atalhos_inicializar_antigos():
 def cli_list():
     teclados = listar_teclados()
     if not teclados:
-        print("Nenhum teclado compativel encontrado.")
+        print(T("Nenhum teclado compativel encontrado."))
         return 1
     salvos = carregar_config()
     for i, t in enumerate(teclados, 1):
-        nome = salvos.get(t["chave"], {}).get("nome") or "(sem nome)"
+        nome = salvos.get(t["chave"], {}).get("nome") or T("(sem nome)")
         print("%d. %s  [%04X:%04X] %s  usage_page=%04X  produto='%s'\n   %s"
               % (i, nome, t["vid"], t["pid"], t["tipo"], t["usage_page"], t["produto"], t["chave"]))
     return 0
@@ -5361,17 +5724,17 @@ def cli_apply():
         if t["chave"] not in salvos:
             continue
         cfg = cfg_teclado(salvos, t)
-        print("Aplicando em %s..." % (cfg.get("nome") or t["chave"]))
+        print(T("Aplicando em %s...") % (cfg.get("nome") or t["chave"]))
         try:
             if t["tipo"] == "sino":
                 if not cfg.get("escrita_liberada"):
-                    print("  (Sinowealth: escrita nao liberada, pulando)")
+                    print(T("  (Sinowealth: escrita nao liberada, pulando)"))
                     continue
                 sino_aplicar(t, cfg)
             else:
                 enviar(t["path"], pacotes_config(cfg))
         except Exception as e:
-            print("  ERRO:", e)
+            print(T("  ERRO:"), e)
             rc = 1
     return rc
 
@@ -5390,7 +5753,7 @@ def main(argv):
             from tkinter import messagebox
             r = tk.Tk()
             r.withdraw()
-            messagebox.showinfo(APP_NAME, "O %s ja esta aberto. Procure o icone perto do relogio." % APP_NAME)
+            messagebox.showinfo(APP_NAME, T("O %s ja esta aberto. Procure o icone perto do relogio.") % APP_NAME)
             r.destroy()
         except Exception:
             pass
