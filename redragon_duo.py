@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.15.0"
+APP_VERSION = "2.15.1"
 
 
 # ---------------------------------------------------------------------------
@@ -338,7 +338,7 @@ TRAD_EN = {
     "Aplicando em %s...": "Applying to %s...", "  (Sinowealth: escrita nao liberada, pulando)": "  (Sinowealth: writing not allowed, skipping)",
     "  ERRO:": "  ERROR:", "O %s ja esta aberto. Procure o icone perto do relogio.": "%s is already open. Look for the icon near the clock.",
     # palavras soltas
-    "Ciclo de cores": "Color cycle",
+    "Ciclo de cores": "Color cycle", "Mouse '%s': seguindo os teclados.": "Mouse '%s': following the keyboards.",
     " Outros dispositivos ": " Other devices ",
     "Seguir os teclados": "Follow the keyboards",
     "Cor do mouse": "Mouse color",
@@ -1872,9 +1872,10 @@ def mouse_seguindo_teclado(cfg_t, cores=None):
         return dict(base, modo="Cor fixa", cor=cor)
     if cfg_t.get("arcoiris") or modo == "Respiracao colorida":
         return dict(base, modo="Ciclo de cores")
-    if modo.startswith("Respiracao"):
-        return dict(base, modo="Respiracao (cor escolhida)", cor=cfg_t.get("cor", "#ffffff"))
-    return dict(base, modo="Cor fixa", cor=cfg_t.get("cor", "#ffffff"))
+    if modo == "Cor fixa":
+        return dict(base, modo="Cor fixa", cor=cfg_t.get("cor", "#ffffff"))
+    # qualquer efeito animado de uma cor so (chuva, ondas, cascata, reativos...): o mouse pulsa na mesma cor
+    return dict(base, modo="Respiracao (cor escolhida)", cor=cfg_t.get("cor", "#ffffff"))
 
 
 # ---------------------------------------------------------------------------
@@ -1995,16 +1996,23 @@ class Nucleo:
                 pass
         return n
 
-    def mouses_seguir(self, origem="teclado"):
-        """Os mouses com 'seguir os teclados' ligado copiam o teclado da esquerda (em segundo plano)."""
+    def mouses_seguir(self, origem="teclado", chave=None):
+        """Os mouses com 'seguir os teclados' ligado copiam o teclado que acabou de mudar
+        (ou o da esquerda), em segundo plano. Varias mudancas seguidas viram uma so."""
         alvo = [m for m in getattr(self, "mouses", []) if self.config_mouse(m).get("seguir")]
         tecs = self.teclados_na_mesa()
         if not alvo or not tecs:
             return
-        cfg_t = self.config(tecs[0])
-        cores = self.cores_teclas(tecs[0], int(cfg_t.get("profile", 1)))
+        fonte = next((t for t in tecs if t["chave"] == chave), tecs[0])
+        self._seguir_ger = getattr(self, "_seguir_ger", 0) + 1
+        minha = self._seguir_ger
 
         def trabalho():
+            time.sleep(0.2)
+            if minha != self._seguir_ger:
+                return                       # chegou mudanca mais nova: ela aplica
+            cfg_t = self.config(fonte)
+            cores = self.cores_teclas(fonte, int(cfg_t.get("profile", 1)))
             for m in alvo:
                 cfg = dict(self.config_mouse(m))
                 cfg.update(mouse_seguindo_teclado(cfg_t, cores))
@@ -2417,9 +2425,8 @@ class Nucleo:
             except Exception as e:
                 self.log(T("  aviso: %s") % e)
         try:
-            tecs = self.teclados_na_mesa()
-            if tecs and tecs[0]["chave"] == chave:
-                self.mouses_seguir()
+            if any(t["chave"] == chave for t in self.teclados_na_mesa()):
+                self.mouses_seguir(chave=chave)
         except Exception as e:
             self.log(T("  aviso: %s") % e)
 
@@ -3909,8 +3916,9 @@ def gui(iniciar_oculto=False):
         def aplicar(self):
             cfg = self.config()
             if cfg["seguir"]:
-                cfg["seguir"] = False          # ajuste manual: deixa de copiar o teclado
-                self.var_seguir.set(False)
+                self.mudar_seguir()            # seguindo: Aplicar so copia os teclados de novo
+                fila.put(("log", T("Mouse '%s': seguindo os teclados.") % cfg["nome"]))
+                return True
 
             def trabalho():
                 try:
