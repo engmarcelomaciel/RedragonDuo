@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.14.0"
+APP_VERSION = "2.15.0"
 
 
 # ---------------------------------------------------------------------------
@@ -338,6 +338,22 @@ TRAD_EN = {
     "Aplicando em %s...": "Applying to %s...", "  (Sinowealth: escrita nao liberada, pulando)": "  (Sinowealth: writing not allowed, skipping)",
     "  ERRO:": "  ERROR:", "O %s ja esta aberto. Procure o icone perto do relogio.": "%s is already open. Look for the icon near the clock.",
     # palavras soltas
+    "Ciclo de cores": "Color cycle",
+    " Outros dispositivos ": " Other devices ",
+    "Seguir os teclados": "Follow the keyboards",
+    "Cor do mouse": "Mouse color",
+    "Mouse '%s': %s (%d zona(s)).": "Mouse '%s': %s (%d zone(s)).",
+    "  ERRO no mouse '%s': %s": "  ERROR on mouse '%s': %s",
+    "%d mouse(s) Logitech encontrado(s).": "%d Logitech mouse(s) found.",
+    "  mouses: %s": "  mice: %s",
+    "  mouse '%s': %s": "  mouse '%s': %s",
+    "o mouse recusou o comando (erro HID++ %d)": "the mouse rejected the command (HID++ error %d)",
+    "o mouse nao respondeu": "the mouse did not answer",
+    "este mouse nao tem o recurso de LED 0x8070": "this mouse does not have the 0x8070 LED feature",
+    "HA -> mouse '%s': seguir os teclados %s": "HA -> mouse '%s': follow the keyboards %s",
+    "HA -> mouse '%s': %s": "HA -> mouse '%s': %s",
+    "G403 (cabo)": "G403 (wired)",
+    "G502 LIGHTSPEED (cabo)": "G502 LIGHTSPEED (wired)",
     "Abrir": "Open", "Acao": "Action", "Ajuda": "Help", "Aplicar": "Apply", "Arquivo": "File", "Automa\u00e7\u00f5es": "Automations",
     "Cancelar": "Cancel", "Configura\u00e7\u00f5es": "Settings", "Excluir": "Delete", "Fechar": "Close", "Ferramentas": "Tools",
     "Gravar": "Write", "Identificar": "Identify", "Ler": "Read", "Ligado": "On", "Limpar": "Clear", "Macros": "Macros",
@@ -1715,6 +1731,153 @@ class Macros:
 
 
 # ---------------------------------------------------------------------------
+# Outros dispositivos: mouse Logitech G (HID++ 2.0, recurso 0x8070 "Color LED Effects",
+# o mesmo usado pelo Onboard Memory Manager, libratbag, Solaar e OpenRGB).
+# Pacote longo: 11 FF <indice do recurso> <funcao<<4 | sw_id> <parametros...> (20 bytes).
+# 0x8070: funcao 0 = info (n de zonas), 1 = info da zona, 2 = info do efeito, 3 = definir efeito
+# (zona, indice do efeito, 10 bytes de parametros, persistencia 1 = RAM e memoria).
+# ---------------------------------------------------------------------------
+LOGI_VID = 0x046D
+LOGI_MOUSES = {0xC08F: "G403 HERO", 0xC083: "G403 Prodigy", 0xC082: "G403 (cabo)", 0xC092: "G203 LIGHTSYNC",
+               0xC084: "G203 Prodigy", 0xC08B: "G502 HERO", 0xC08D: "G502 LIGHTSPEED (cabo)",
+               0xC332: "G502 Proteus Spectrum", 0xC08A: "G Pro HERO", 0xC085: "G Pro"}
+EFEITOS_MOUSE = ["Cor fixa", "Respiracao (cor escolhida)", "Ciclo de cores", "Desligado"]
+LOGI_EFEITO_ID = {"Desligado": 0x0000, "Cor fixa": 0x0001, "Ciclo de cores": 0x0003,
+                  "Respiracao (cor escolhida)": 0x000A}
+PERIODO_VELOC = {0: 9000, 1: 6000, 2: 3500, 3: 1800}
+MOUSE_PADRAO = {"nome": "", "ligado": True, "modo": "Cor fixa", "cor": "#00ff41", "brilho": 100,
+                "velocidade": 1, "seguir": True}
+
+
+def listar_mouses(hid=None):
+    hid = hid or _hid()
+    achados = {}
+    for d in hid.enumerate(LOGI_VID, 0):
+        pid = d.get("product_id", 0)
+        if pid not in LOGI_MOUSES:
+            continue
+        up, us = d.get("usage_page", 0) or 0, d.get("usage", 0) or 0
+        if up != 0xFF00 or us not in (0x01, 0x02):
+            continue
+        chave = _chave_dispositivo(d["path"])
+        atual = achados.get(chave)
+        if atual is None or us == 0x02:          # prefere a colecao de relatorio longo
+            achados[chave] = {"tipo": "logitech", "chave": chave, "path": d["path"], "vid": LOGI_VID, "pid": pid,
+                              "modelo": LOGI_MOUSES[pid], "produto": (d.get("product_string") or "").strip()}
+    return sorted(achados.values(), key=lambda m: m["chave"])
+
+
+class HidppErro(Exception):
+    pass
+
+
+class MouseLogitech:
+    SW = 0x0A
+
+    def __init__(self, info):
+        self.info = info
+        self.idx = None
+        self.zonas = None
+
+    def _abrir(self):
+        dev = _hid().device()
+        dev.open_path(self.info["path"])
+        return dev
+
+    def _req(self, dev, recurso, funcao, params=()):
+        end = (funcao << 4) | self.SW
+        pkt = [0x11, 0xFF, recurso, end] + [int(x) & 0xFF for x in params]
+        pkt += [0x00] * (20 - len(pkt))
+        dev.write(pkt)
+        limite = time.time() + 1.5
+        while time.time() < limite:
+            r = dev.read(20, 100)
+            if not r or r[0] not in (0x10, 0x11):
+                continue
+            if r[2] == 0xFF and r[3] == recurso and r[4] == end:
+                raise HidppErro(T("o mouse recusou o comando (erro HID++ %d)") % r[5])
+            if r[2] == recurso and r[3] == end:
+                return list(r[4:])
+        raise HidppErro(T("o mouse nao respondeu"))
+
+    def descobrir(self, dev):
+        if self.zonas is not None:
+            return
+        idx = self._req(dev, 0x00, 0, [0x80, 0x70])[0]
+        if not idx:
+            raise HidppErro(T("este mouse nao tem o recurso de LED 0x8070"))
+        zonas = []
+        for z in range(self._req(dev, idx, 0)[0]):
+            efeitos = {}
+            for e in range(self._req(dev, idx, 1, [z])[3]):
+                r = self._req(dev, idx, 2, [z, e])
+                efeitos.setdefault((r[2] << 8) | r[3], e)
+            zonas.append(efeitos)
+        self.idx, self.zonas = idx, zonas
+
+    @staticmethod
+    def parametros(modo, cfg, efeitos):
+        """Escolhe o efeito que existe no mouse e monta os 10 bytes de parametros."""
+        r, g, b = _cor_rgb(cfg.get("cor", "#ffffff"))
+        k = max(0, min(100, int(cfg.get("brilho", 100)))) / 100.0
+        r, g, b = [int(round(x * k)) for x in (r, g, b)]
+        per = PERIODO_VELOC.get(int(cfg.get("velocidade", 1)), 6000)
+        eid = LOGI_EFEITO_ID.get(modo, 0x0001)
+        if eid not in efeitos:
+            if eid == 0x000A and 0x0002 in efeitos:
+                eid = 0x0002
+            elif eid == 0x0000:
+                eid, r, g, b = 0x0001, 0, 0, 0
+            else:
+                eid = 0x0001
+        p = [0] * 10
+        if eid in (0x0001, 0x0000):
+            p[0:3] = [r, g, b]
+        elif eid in (0x000A, 0x0002):
+            p[0:3] = [r, g, b]
+            p[3], p[4], p[5], p[6] = per >> 8, per & 0xFF, 0x00, max(1, int(100 * k))
+        elif eid == 0x0003:
+            p[5], p[6], p[7] = per >> 8, per & 0xFF, max(1, int(100 * k))
+        return eid, p
+
+    def aplicar(self, cfg):
+        modo = cfg.get("modo", "Cor fixa") if cfg.get("ligado", True) else "Desligado"
+        dev = self._abrir()
+        try:
+            self.descobrir(dev)
+            for z, efeitos in enumerate(self.zonas):
+                eid, p = self.parametros(modo, cfg, efeitos)
+                if eid not in efeitos:
+                    continue
+                self._req(dev, self.idx, 3, [z, efeitos[eid]] + p + [0x01])
+            return len(self.zonas)
+        finally:
+            dev.close()
+
+
+def mouse_seguindo_teclado(cfg_t, cores=None):
+    """Traduz a configuracao do teclado para o mouse (efeito, cor, brilho, velocidade)."""
+    bmax = max(1, int(cfg_t.get("brilho_max", BRILHO_MAX) or BRILHO_MAX))
+    base = {"brilho": int(round(100 * min(int(cfg_t.get("brilho", 5)), bmax) / bmax)),
+            "velocidade": int(cfg_t.get("velocidade", 1))}
+    modo = cfg_t.get("modo", "Cor fixa")
+    if not cfg_t.get("ligado", True) or modo == "Desligado":
+        return dict(base, modo="Desligado")
+    if modo == "Cores por tecla":
+        contagem = {}
+        for c in (cores or {}).get("teclas", {}).values():
+            if c and c.lower() != "#000000":
+                contagem[c.lower()] = contagem.get(c.lower(), 0) + 1
+        cor = max(contagem, key=contagem.get) if contagem else (cores or {}).get("fundo", cfg_t.get("cor", "#ffffff"))
+        return dict(base, modo="Cor fixa", cor=cor)
+    if cfg_t.get("arcoiris") or modo == "Respiracao colorida":
+        return dict(base, modo="Ciclo de cores")
+    if modo.startswith("Respiracao"):
+        return dict(base, modo="Respiracao (cor escolhida)", cor=cfg_t.get("cor", "#ffffff"))
+    return dict(base, modo="Cor fixa", cor=cfg_t.get("cor", "#ffffff"))
+
+
+# ---------------------------------------------------------------------------
 # Configuracao salva
 # ---------------------------------------------------------------------------
 
@@ -1734,9 +1897,25 @@ def carregar_config():
         return {}
 
 
+_trava_arquivo = __import__("threading").Lock()
+
+
 def salvar_config(dados):
-    with open(_config_path(), "w", encoding="utf-8") as f:
-        json.dump(dados, f, indent=2, ensure_ascii=False)
+    """Grava num arquivo temporario e troca de uma vez: quem le nunca pega o arquivo pela metade."""
+    texto = json.dumps(dados, indent=2, ensure_ascii=False)
+    with _trava_arquivo:
+        destino = _config_path()
+        tmp = destino + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(texto)
+        for tentativa in range(5):
+            try:
+                os.replace(tmp, destino)
+                return
+            except PermissionError:          # antivirus/indexador segurando o arquivo
+                time.sleep(0.05 * (tentativa + 1))
+        with open(destino, "w", encoding="utf-8") as f:
+            f.write(texto)
 
 
 # ---------------------------------------------------------------------------
@@ -1772,11 +1951,69 @@ class Nucleo:
         self.teclados = []
         self.ouvintes = []   # funcoes(chave, origem)
         self.ouvintes_padroes = []
+        self.ouvintes_perifericos = []
+        self.mouses = []
+        self.trava_mouse = threading.Lock()
 
     def atualizar_lista(self):
         with self.trava:
             self.teclados = listar_teclados()
-            return list(self.teclados)
+        try:
+            novos = listar_mouses()
+        except Exception as e:
+            self.log(T("  mouses: %s") % e)
+            novos = []
+        antigos = {m.info["chave"]: m for m in getattr(self, "mouses", [])}
+        self.mouses = [antigos.get(i["chave"]) or MouseLogitech(i) for i in novos]
+        for m in self.mouses:
+            m.info = next(i for i in novos if i["chave"] == m.info["chave"])
+        return list(self.teclados)
+
+    # ---- outros dispositivos (mouse) ----
+    def config_mouse(self, m):
+        with self.trava:
+            d = dict(MOUSE_PADRAO, nome=m.info["modelo"])
+            d.update((self.salvos.get("_perifericos") or {}).get(m.info["chave"]) or {})
+            return d
+
+    def mouse(self, chave):
+        return next((m for m in getattr(self, "mouses", []) if m.info["chave"] == chave), None)
+
+    def aplicar_mouse(self, m, cfg, origem="gui", salvar=True):
+        if salvar:
+            with self.trava:
+                per = dict(self.salvos.get("_perifericos") or {})
+                per[m.info["chave"]] = dict(cfg)
+                self.salvos["_perifericos"] = per
+                salvar_config(self.salvos)
+        with self.trava_mouse:
+            n = m.aplicar(cfg)
+        for fn in list(self.ouvintes_perifericos):
+            try:
+                fn(m.info["chave"], origem)
+            except Exception:
+                pass
+        return n
+
+    def mouses_seguir(self, origem="teclado"):
+        """Os mouses com 'seguir os teclados' ligado copiam o teclado da esquerda (em segundo plano)."""
+        alvo = [m for m in getattr(self, "mouses", []) if self.config_mouse(m).get("seguir")]
+        tecs = self.teclados_na_mesa()
+        if not alvo or not tecs:
+            return
+        cfg_t = self.config(tecs[0])
+        cores = self.cores_teclas(tecs[0], int(cfg_t.get("profile", 1)))
+
+        def trabalho():
+            for m in alvo:
+                cfg = dict(self.config_mouse(m))
+                cfg.update(mouse_seguindo_teclado(cfg_t, cores))
+                cfg["ligado"] = cfg["modo"] != "Desligado"
+                try:
+                    self.aplicar_mouse(m, cfg, origem=origem)
+                except Exception as e:
+                    self.log(T("  mouse '%s': %s") % (cfg.get("nome"), e))
+        threading.Thread(target=trabalho, daemon=True).start()
 
     def teclado(self, chave):
         for t in self.teclados:
@@ -2179,6 +2416,12 @@ class Nucleo:
                 f(chave, origem)
             except Exception as e:
                 self.log(T("  aviso: %s") % e)
+        try:
+            tecs = self.teclados_na_mesa()
+            if tecs and tecs[0]["chave"] == chave:
+                self.mouses_seguir()
+        except Exception as e:
+            self.log(T("  aviso: %s") % e)
 
 
 BLOQUEIO_PADRAO = {"ativo": False, "perfil_desbloqueado": 1, "perfil_bloqueado": 2, "no_desligar": True}
@@ -2593,6 +2836,7 @@ class Ponte:
         self._timer = None
         nucleo.ouvintes.append(self._mudou)
         nucleo.ouvintes_padroes.append(lambda: self.conectado and self.anunciar_padroes())
+        nucleo.ouvintes_perifericos.append(lambda chave, origem: self.publicar_mouse(chave))
 
     # -- topicos --
     def _c(self):
@@ -2638,6 +2882,91 @@ class Ponte:
         return "%s/grupo/profile/%s" % (self._base(), sufixo)
 
     CAMPOS_BLOQUEIO = ("ativo", "perfil_bloqueado", "perfil_desbloqueado", "no_desligar")
+
+    def t_mouse(self, mid, sufixo):
+        return "%s/mouse_%s/%s" % (self._base(), mid, sufixo)
+
+    def anunciar_mouses(self):
+        if not self.cli:
+            return
+        c = self._c()
+        pre = c["prefixo_discovery"].strip("/") or "homeassistant"
+        disponib = [{"topic": self.t_status(), "payload_available": "online", "payload_not_available": "offline"}]
+        for m in self.n.mouses:
+            mid = id_teclado(m.info["chave"])
+            cfg = self.n.config_mouse(m)
+            disp = {"identifiers": ["redragonduo_mouse_%s" % mid], "name": cfg.get("nome") or m.info["modelo"],
+                    "manufacturer": "Logitech", "model": m.info["modelo"],
+                    "sw_version": "%s %s" % (APP_NAME, APP_VERSION)}
+            luz = {"name": None, "unique_id": "redragonduo_mouse_%s_luz" % mid, "schema": "json",
+                   "command_topic": self.t_mouse(mid, "set"), "state_topic": self.t_mouse(mid, "state"),
+                   "availability": disponib, "supported_color_modes": ["rgb"], "brightness": True,
+                   "brightness_scale": 255, "effect": True,
+                   "effect_list": [T(e) for e in EFEITOS_MOUSE if e != "Desligado"],
+                   "icon": "mdi:mouse", "device": disp}
+            seg = {"name": T("Seguir os teclados"), "unique_id": "redragonduo_mouse_%s_seguir" % mid,
+                   "command_topic": self.t_mouse(mid, "seguir/set"), "state_topic": self.t_mouse(mid, "seguir/state"),
+                   "availability": disponib, "icon": "mdi:link-variant", "device": disp}
+            self.cli.publish("%s/light/redragonduo_mouse_%s/config" % (pre, mid), json.dumps(luz), qos=1, retain=True)
+            self.cli.publish("%s/switch/redragonduo_mouse_%s_seguir/config" % (pre, mid), json.dumps(seg),
+                             qos=1, retain=True)
+            self.cli.subscribe(self.t_mouse(mid, "set"), qos=1)
+            self.cli.subscribe(self.t_mouse(mid, "seguir/set"), qos=1)
+            self.publicar_mouse(m.info["chave"])
+
+    def publicar_mouse(self, chave, origem=None):
+        m = self.n.mouse(chave)
+        if not m or not self.cli or not self.conectado:
+            return
+        mid = id_teclado(chave)
+        cfg = self.n.config_mouse(m)
+        r, g, b = _cor_rgb(cfg.get("cor", "#ffffff"))
+        ligado = cfg.get("ligado", True) and cfg.get("modo") != "Desligado"
+        est = {"state": "ON" if ligado else "OFF", "brightness": int(round(255 * int(cfg.get("brilho", 100)) / 100)),
+               "color_mode": "rgb", "color": {"r": r, "g": g, "b": b},
+               "effect": T(cfg.get("modo") if cfg.get("modo") in EFEITOS_MOUSE[:3] else "Cor fixa")}
+        self.cli.publish(self.t_mouse(mid, "state"), json.dumps(est), qos=1, retain=True)
+        self.cli.publish(self.t_mouse(mid, "seguir/state"), "ON" if cfg.get("seguir") else "OFF", qos=1, retain=True)
+
+    def _tratar_mouse(self, topico, payload):
+        for m in self.n.mouses:
+            mid = id_teclado(m.info["chave"])
+            if topico not in (self.t_mouse(mid, "set"), self.t_mouse(mid, "seguir/set")):
+                continue
+            cfg = dict(self.n.config_mouse(m))
+            if topico.endswith("seguir/set"):
+                cfg["seguir"] = payload.strip().upper() == "ON"
+                self.log(T("HA -> mouse '%s': seguir os teclados %s") % (cfg["nome"], payload.strip()))
+                with self.n.trava:
+                    per = dict(self.n.salvos.get("_perifericos") or {})
+                    per[m.info["chave"]] = cfg
+                    self.n.salvos["_perifericos"] = per
+                    salvar_config(self.n.salvos)
+                if cfg["seguir"]:
+                    self.n.mouses_seguir(origem="mqtt")
+                self.publicar_mouse(m.info["chave"])
+                return True
+            cmd = json.loads(payload)
+            if "color" in cmd and isinstance(cmd["color"], dict):
+                c = cmd["color"]
+                cfg["cor"] = "#%02x%02x%02x" % (int(c.get("r", 0)), int(c.get("g", 0)), int(c.get("b", 0)))
+                if cfg.get("modo") == "Ciclo de cores":
+                    cfg["modo"] = "Cor fixa"
+            if "effect" in cmd:
+                cfg["modo"] = T_volta(cmd["effect"], EFEITOS_MOUSE)
+            if "brightness" in cmd:
+                cfg["brilho"] = max(1, int(round(100 * int(cmd["brightness"]) / 255)))
+            st = str(cmd.get("state", "")).upper()
+            if st in ("ON", "OFF"):
+                cfg["ligado"] = st == "ON"
+                if st == "ON" and cfg.get("modo") == "Desligado":
+                    cfg["modo"] = "Cor fixa"
+            cfg["seguir"] = False        # mexeu no mouse pelo HA: para de copiar o teclado
+            self.log(T("HA -> mouse '%s': %s") % (cfg["nome"], payload.strip()))
+            self.n.aplicar_mouse(m, cfg, origem="mqtt")
+            self.publicar_mouse(m.info["chave"])
+            return True
+        return False
 
     def t_macro(self):
         return "%s/grupo/macro/event" % self._base()
@@ -2961,6 +3290,7 @@ class Ponte:
         self.publicar_pc(getattr(self, "pc_bloqueado", None))
         self.anunciar_padroes()
         self.anunciar_macro()
+        self.anunciar_mouses()
         self.publicar_estado_grupo()
 
     def estado_grupo(self):
@@ -3066,6 +3396,8 @@ class Ponte:
             self.log(T("MQTT: erro ao tratar %s: %s") % (msg.topic, e))
 
     def _tratar(self, topico, payload):
+        if "/mouse_" in topico and self._tratar_mouse(topico, payload):
+            return
         if topico == self.t_grupo_cmd():
             cmd = json.loads(payload)
             self.log(T("HA -> Teclados (todos): %s") % payload)
@@ -3513,6 +3845,112 @@ def gui(iniciar_oculto=False):
                 return
             root.after(2000, lambda: self.aplicar(salvar=False))
 
+    # ------------------------------------------------------------------ outros dispositivos (mouse)
+    outros = ttk.LabelFrame(root, text=T(" Outros dispositivos "), padding=(8, 4))
+    paineis_mouse = []
+
+    class PainelMouse:
+        def __init__(self, master, m):
+            self.m = m
+            cfg = nucleo.config_mouse(m)
+            f = ttk.Frame(master)
+            f.pack(fill="x", pady=2)
+            self.frame = f
+            self.var_nome = tk.StringVar(value=cfg["nome"])
+            self.var_ligado = tk.BooleanVar(value=cfg["ligado"])
+            self.var_modo = tk.StringVar()
+            self.var_cor = cfg["cor"]
+            self.var_brilho = tk.IntVar(value=cfg["brilho"])
+            self.var_veloc = tk.IntVar(value=cfg["velocidade"])
+            self.var_seguir = tk.BooleanVar(value=cfg["seguir"])
+            ttk.Label(f, text="\U0001f5b1 %s" % m.info["modelo"], style="Titulo.TLabel", width=18).pack(side="left")
+            ttk.Checkbutton(f, text=T("Ligado"), variable=self.var_ligado).pack(side="left", padx=(4, 8))
+            ttk.Combobox(f, textvariable=self.var_modo, values=[T(e) for e in EFEITOS_MOUSE], state="readonly",
+                         width=24).pack(side="left")
+            self.amostra = tk.Label(f, width=3, relief="sunken", bg=self.var_cor, cursor="hand2")
+            self.amostra.pack(side="left", padx=(8, 2))
+            self.amostra.bind("<Button-1>", lambda e: self.escolher_cor())
+            ttk.Label(f, text=T("Brilho:")).pack(side="left", padx=(10, 2))
+            ttk.Spinbox(f, from_=1, to=100, increment=10, textvariable=self.var_brilho, width=4).pack(side="left")
+            ttk.Label(f, text="%").pack(side="left")
+            ttk.Label(f, text=T("Velocidade:")).pack(side="left", padx=(10, 2))
+            ttk.Spinbox(f, from_=0, to=3, textvariable=self.var_veloc, width=3, state="readonly").pack(side="left")
+            ttk.Checkbutton(f, text=T("Seguir os teclados"), variable=self.var_seguir,
+                            command=self.mudar_seguir).pack(side="left", padx=(12, 0))
+            ttk.Button(f, text=T("Aplicar"), command=self.aplicar).pack(side="right")
+            self.carregar(cfg)
+
+        def carregar(self, cfg):
+            self.var_ligado.set(cfg.get("ligado", True))
+            self.var_modo.set(T(cfg["modo"] if cfg.get("modo") in EFEITOS_MOUSE else "Cor fixa"))
+            self.var_cor = cfg.get("cor", "#ffffff")
+            self.amostra.configure(bg=self.var_cor)
+            self.var_brilho.set(int(cfg.get("brilho", 100)))
+            self.var_veloc.set(int(cfg.get("velocidade", 1)))
+            self.var_seguir.set(bool(cfg.get("seguir")))
+
+        def escolher_cor(self):
+            c = colorchooser.askcolor(color=self.var_cor, parent=root, title=T("Cor do mouse"))
+            if c and c[1]:
+                self.var_cor = c[1]
+                self.amostra.configure(bg=c[1])
+
+        def config(self):
+            cfg = dict(nucleo.config_mouse(self.m))
+            try:
+                brilho = max(1, min(100, int(self.var_brilho.get())))
+            except (ValueError, tk.TclError):
+                brilho = 100
+            cfg.update(ligado=bool(self.var_ligado.get()), modo=T_volta(self.var_modo.get(), EFEITOS_MOUSE),
+                       cor=self.var_cor, brilho=brilho, velocidade=int(self.var_veloc.get()),
+                       seguir=bool(self.var_seguir.get()))
+            return cfg
+
+        def aplicar(self):
+            cfg = self.config()
+            if cfg["seguir"]:
+                cfg["seguir"] = False          # ajuste manual: deixa de copiar o teclado
+                self.var_seguir.set(False)
+
+            def trabalho():
+                try:
+                    n = nucleo.aplicar_mouse(self.m, cfg, origem="gui")
+                    fila.put(("log", T("Mouse '%s': %s (%d zona(s)).") % (cfg["nome"], T(cfg["modo"]), n)))
+                except Exception as e:
+                    fila.put(("log", T("  ERRO no mouse '%s': %s") % (cfg["nome"], e)))
+            threading.Thread(target=trabalho, daemon=True).start()
+            return True
+
+        def mudar_seguir(self):
+            cfg = self.config()
+            with nucleo.trava:
+                per = dict(nucleo.salvos.get("_perifericos") or {})
+                per[self.m.info["chave"]] = cfg
+                nucleo.salvos["_perifericos"] = per
+                salvar_config(nucleo.salvos)
+            if cfg["seguir"]:
+                nucleo.mouses_seguir(origem="seguir")
+            for fn in list(nucleo.ouvintes_perifericos):
+                try:
+                    fn(self.m.info["chave"], "gui")
+                except Exception:
+                    pass
+
+    def montar_mouses():
+        for p in paineis_mouse:
+            p.frame.destroy()
+        paineis_mouse.clear()
+        if not nucleo.mouses:
+            outros.pack_forget()
+            return
+        outros.pack(side="bottom", fill="x", padx=10, pady=(0, 6), before=rodape)
+        for m in nucleo.mouses:
+            paineis_mouse.append(PainelMouse(outros, m))
+        _escrever_log(T("%d mouse(s) Logitech encontrado(s).") % len(nucleo.mouses))
+        nucleo.mouses_seguir(origem="inicio")
+
+    nucleo.ouvintes_perifericos.append(lambda chave, origem: fila.put(("mouse", chave, origem)))
+
     class PainelSino:
         """Mitra K551-1 / Sinowealth 258A:002A - so le ate a escrita ser liberada."""
 
@@ -3656,6 +4094,7 @@ def gui(iniciar_oculto=False):
         except Exception as e:
             messagebox.showerror(APP_NAME, str(e))
             return
+        montar_mouses()
         if not teclados:
             _escrever_log(T("Nenhum teclado compativel encontrado. Feche os apps oficiais da Redragon e "
                           "clique em Atualizar lista."))
@@ -5401,6 +5840,10 @@ def gui(iniciar_oculto=False):
                     for p in paineis:
                         if p.t["chave"] == ev[1]:
                             p.carregar(nucleo.config(p.t))
+                elif tipo == "mouse" and ev[2] != "gui":
+                    for p in paineis_mouse:
+                        if p.m.info["chave"] == ev[1]:
+                            p.carregar(nucleo.config_mouse(p.m))
                 elif tipo == "atualizacao":
                     oferecer_atualizacao(ev[1], ev[2], ev[3])
                 elif tipo == "instalar":
