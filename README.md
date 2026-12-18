@@ -21,6 +21,7 @@ Extract it to a fixed folder (for example `C:\Apps\RedragonDuo`) and run `Redrag
 - **Home Assistant over MQTT** (auto-discovery): a light per keyboard plus a "Keyboards" group, speed, profile, a color preset selector, the PC lock state and a macro event.
 - **Keys and macros:** a key tester, remapping of key functions (for example, stopping M1–M4 from also sending F9–F12), and G1–G5 as macros (type text, shortcuts, open apps, switch profile or color preset).
 - **Logitech G mouse (experimental):** LED of the G403 HERO and similar models (HID++ 0x8070): color, breathing, color cycle, and a "Follow the keyboards" option. Also controllable in Home Assistant. Close G HUB / Onboard Memory Manager first.
+- **Lights Home Assistant already controls (experimental):** for example a Matter/Zigbee/Wi-Fi LED controller on the PC fans. Add it in **Tools → Add Home Assistant light...**; it shows up under **Other devices** with the same options as the mouse, including "Follow the keyboards". The app sends the effect over MQTT (`redragonduo/luz_ha/aplicar`) and an automation in HA applies it (see "Luzes do Home Assistant" below).
 - Starts with Windows and runs in the tray.
 
 **Shared as-is.** It was made for my own setup (two keyboards, USB `320F:5000`). It isn't supported and I don't take feature requests. Other models may or may not work. If you want to adapt it, download the source and ask an AI assistant (that's how this app was built) to change it for your keyboard.
@@ -111,6 +112,81 @@ python redragon_duo.py --list   lista os teclados encontrados
    Além disso aparece o dispositivo **Teclados**, com uma luz que controla **todos ao mesmo tempo** (liga/desliga, cor, brilho e efeito) um interruptor **Multicolorido**, um controle **Velocidade** e uma seleção de **Perfil** (1 a 3) que valem para todos, além do botão **Sincronizar efeitos**. Cada teclado continua usando a própria ordem de cores e o próprio brilho máximo. O estado do grupo fica "ligado" se algum teclado estiver ligado.
 3. A ordem das cores e o brilho máximo de cada teclado também valem para os comandos do HA. O slider de brilho do HA (0–255) vira os níveis 1 até o brilho máximo.
 4. Para o app abrir escondido na bandeja logo depois do login, marque **Configurações → Iniciar com o Windows**. O app cria uma tarefa agendada "ao fazer logon" (o Windows pede permissão de administrador), que abre bem mais cedo do que a pasta Inicializar. Desmarque para remover. Se houver um atalho antigo na pasta Inicializar, o app oferece apagá-lo. Fechar a janela só esconde o app, e a ponte com o HA continua. Para sair de vez: botão direito no ícone → **Sair**.
+
+### Luzes do Home Assistant (ex.: fans do PC)
+
+Serve para luzes que o app não acessa direto, mas que o HA já controla: por exemplo uma controladora Matter (Zemismart ZML3) ou WLED ligada na entrada "PC INPUT +GRB" da controladora de fans.
+
+1. No app: **Ferramentas → Adicionar luz do Home Assistant...**, informe o ID da luz (ex.: `light.escritorio_led_pc`) e um nome. Ela aparece em **Outros dispositivos**, com as mesmas opções do mouse (cor fixa, respiração, ciclo de cores, brilho, velocidade e **Seguir os teclados**). O botão ✕ remove.
+2. No HA aparece um dispositivo com esse nome, com uma luz e o interruptor **Seguir os teclados**.
+3. O app só publica o comando em `redragonduo/luz_ha/aplicar` (JSON: `entity_id`, `efeito` = `fixo|respiracao|ciclo|desligado`, `rgb`, `brilho` 0–255, `periodo` em segundos). Quem aplica na luz é esta automação do HA (cole em **Configurações → Automações → Criar → Editar em YAML**):
+
+```yaml
+alias: RedragonDuo - luz do HA segue os teclados
+mode: restart
+max_exceeded: silent
+triggers:
+  - trigger: mqtt
+    topic: redragonduo/luz_ha/aplicar
+conditions:
+  - "{{ trigger.payload_json is mapping and (trigger.payload_json.entity_id | default('')).startswith('light.') }}"
+actions:
+  - variables:
+      alvo: "{{ trigger.payload_json.entity_id }}"
+      efeito: "{{ trigger.payload_json.efeito | default('fixo') }}"
+      cor: "{{ trigger.payload_json.rgb | default([255, 255, 255]) }}"
+      brilho: "{{ trigger.payload_json.brilho | default(255) | int(255) }}"
+      meio: "{{ ((trigger.payload_json.periodo | default(6) | float(6)) / 2) | round(2) }}"
+      passo: "{{ ((trigger.payload_json.periodo | default(6) | float(6)) / 6) | round(2) }}"
+  - variables:
+      baixo: "{{ [3, (brilho * 0.08) | int] | max }}"
+  - choose:
+      - conditions: "{{ efeito == 'desligado' }}"
+        sequence:
+          - action: light.turn_off
+            target: {entity_id: "{{ alvo }}"}
+            continue_on_error: true
+      - conditions: "{{ efeito == 'respiracao' }}"
+        sequence:
+          - action: light.turn_on
+            target: {entity_id: "{{ alvo }}"}
+            data: {rgb_color: "{{ cor }}", brightness: "{{ brilho }}", transition: 0.3}
+            continue_on_error: true
+          - delay: {seconds: 0.5}
+          - repeat:
+              while: "{{ is_state(alvo, 'on') and repeat.index < 20000 }}"
+              sequence:
+                - action: light.turn_on
+                  target: {entity_id: "{{ alvo }}"}
+                  data: {brightness: "{{ baixo }}", transition: "{{ meio }}"}
+                  continue_on_error: true
+                - delay: {seconds: "{{ meio }}"}
+                - action: light.turn_on
+                  target: {entity_id: "{{ alvo }}"}
+                  data: {brightness: "{{ brilho }}", transition: "{{ meio }}"}
+                  continue_on_error: true
+                - delay: {seconds: "{{ meio }}"}
+      - conditions: "{{ efeito == 'ciclo' }}"
+        sequence:
+          - repeat:
+              while: "{{ is_state(alvo, 'on') or repeat.index == 1 }}"
+              sequence:
+                - repeat:
+                    for_each: [0, 60, 120, 180, 240, 300]
+                    sequence:
+                      - action: light.turn_on
+                        target: {entity_id: "{{ alvo }}"}
+                        data: {hs_color: ["{{ repeat.item }}", 100], brightness: "{{ brilho }}", transition: "{{ passo }}"}
+                        continue_on_error: true
+                      - delay: {seconds: "{{ passo }}"}
+    default:
+      - action: light.turn_on
+        target: {entity_id: "{{ alvo }}"}
+        data: {rgb_color: "{{ cor }}", brightness: "{{ brilho }}", transition: 0.4}
+        continue_on_error: true
+```
+
+A respiração e o ciclo são feitos pelo HA (a luz recebe um comando a cada poucos segundos) e param quando chega outro comando ou quando a luz é desligada. Se o tópico base do MQTT não for `redragonduo`, troque na automação.
 
 Detalhes técnicos:
 - Tópicos: `redragonduo/<id>/set`, `redragonduo/<id>/state`, `redragonduo/<id>/rainbow/set|state`, grupo em `redragonduo/grupo/set|state` e `redragonduo/grupo/rainbow/set|state`, velocidade em `redragonduo/<id>/speed/set|state` e `redragonduo/grupo/speed/set|state`, perfil em `redragonduo/grupo/profile/set|state`, sensor Estado do PC em `redragonduo/grupo/pc/state` (Bloqueado/Desbloqueado), automação de bloqueio em `redragonduo/grupo/bloqueio/{ativo,perfil_bloqueado,perfil_desbloqueado,no_desligar}/set|state`, botão de sincronizar em `redragonduo/grupo/sync/press`, disponibilidade em `redragonduo/status` (LWT `offline`).

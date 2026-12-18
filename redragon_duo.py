@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.15.1"
+APP_VERSION = "2.16.0"
 
 
 # ---------------------------------------------------------------------------
@@ -361,6 +361,19 @@ TRAD_EN = {
     "Terminar": "Finish", "Testar": "Test", "Todos": "All", " Registro ": " Log ", "Idioma / Language": "Idioma / Language",
     "Autom\u00e1tico (do Windows)": "Automatic (from Windows)",
     "O idioma muda quando o app abrir de novo. Reiniciar agora?": "The language changes when the app opens again. Restart now?",
+    "o MQTT nao esta conectado (a luz e controlada pelo Home Assistant)":
+        "MQTT is not connected (this light is controlled through Home Assistant)",
+    "Entidade invalida: use o ID de uma luz do Home Assistant, ex.: light.led_pc":
+        "Invalid entity: use the ID of a Home Assistant light, e.g. light.led_pc",
+    "Luz do Home Assistant (%s)": "Home Assistant light (%s)",
+    "Remover a luz '%s' do app (e do Home Assistant)?": "Remove the light '%s' from the app (and from Home Assistant)?",
+    "Luz '%s' removida.": "Light '%s' removed.",
+    "ID da luz no Home Assistant (ex.: light.led_pc).\n\nPrecisa da automacao do README no HA para aplicar as cores.":
+        "Light ID in Home Assistant (e.g. light.led_pc).\n\nNeeds the automation from the README in HA to apply the colors.",
+    "Nome para mostrar no app e no HA:": "Name to show in the app and in HA:",
+    "Luz do PC": "PC light",
+    "Luz '%s' (%s) adicionada em Outros dispositivos.": "Light '%s' (%s) added to Other devices.",
+    "Adicionar luz do Home Assistant...": "Add Home Assistant light...",
 }
 
 
@@ -1855,6 +1868,44 @@ class MouseLogitech:
             dev.close()
 
 
+# ---------------------------------------------------------------------------
+# Outros dispositivos: luz que o Home Assistant ja controla (ex.: controladora Matter/Zigbee/Wi-Fi
+# das fans do PC). O app nao fala com ela direto: manda o efeito por MQTT no topico
+# <base>/luz_ha/aplicar e uma automacao no HA aplica na entidade (ver README).
+# ---------------------------------------------------------------------------
+EFEITO_LUZ_HA = {"Desligado": "desligado", "Cor fixa": "fixo", "Respiracao (cor escolhida)": "respiracao",
+                 "Ciclo de cores": "ciclo"}
+_RE_ENTIDADE_LUZ = re.compile(r"^light\.[a-z0-9_]+$")
+
+
+def entidade_luz_valida(entidade):
+    return bool(_RE_ENTIDADE_LUZ.match((entidade or "").strip()))
+
+
+def comando_luz_ha(entidade, cfg):
+    """Monta o comando JSON que a automacao do HA aplica na luz."""
+    modo = cfg.get("modo", "Cor fixa") if cfg.get("ligado", True) else "Desligado"
+    r, g, b = _cor_rgb(cfg.get("cor", "#ffffff"))
+    brilho = max(1, min(100, int(cfg.get("brilho", 100))))
+    return {"entity_id": entidade, "efeito": EFEITO_LUZ_HA.get(modo, "fixo"), "rgb": [r, g, b],
+            "brilho": int(round(255 * brilho / 100)),
+            "periodo": PERIODO_VELOC.get(int(cfg.get("velocidade", 1)), 6000) / 1000.0}
+
+
+class LuzHomeAssistant:
+    def __init__(self, item, nucleo):
+        self.n = nucleo
+        entidade = item["entidade"].strip()
+        self.info = {"tipo": "ha", "chave": "ha:" + entidade, "entidade": entidade,
+                     "modelo": (item.get("nome") or entidade).strip()}
+
+    def aplicar(self, cfg):
+        publicar = getattr(self.n, "publicar_luz_ha", None)
+        if not publicar or not publicar(comando_luz_ha(self.info["entidade"], cfg)):
+            raise RuntimeError(T("o MQTT nao esta conectado (a luz e controlada pelo Home Assistant)"))
+        return 1
+
+
 def mouse_seguindo_teclado(cfg_t, cores=None):
     """Traduz a configuracao do teclado para o mouse (efeito, cor, brilho, velocidade)."""
     bmax = max(1, int(cfg_t.get("brilho_max", BRILHO_MAX) or BRILHO_MAX))
@@ -1965,10 +2016,73 @@ class Nucleo:
             self.log(T("  mouses: %s") % e)
             novos = []
         antigos = {m.info["chave"]: m for m in getattr(self, "mouses", [])}
-        self.mouses = [antigos.get(i["chave"]) or MouseLogitech(i) for i in novos]
-        for m in self.mouses:
-            m.info = next(i for i in novos if i["chave"] == m.info["chave"])
+        mouses = []
+        for i in novos:
+            m = antigos.get(i["chave"]) or MouseLogitech(i)
+            m.info = i
+            mouses.append(m)
+        self.mouses = mouses + self._luzes_ha_objetos(antigos)
         return list(self.teclados)
+
+    # ---- luzes controladas pelo Home Assistant (ex.: fans do PC) ----
+    def luzes_ha(self):
+        with self.trava:
+            return [dict(x) for x in (self.salvos.get("_luzes_ha") or [])
+                    if isinstance(x, dict) and entidade_luz_valida(x.get("entidade"))]
+
+    def _luzes_ha_objetos(self, antigos=None):
+        antigos = antigos or {}
+        objs = []
+        for item in self.luzes_ha():
+            o = antigos.get("ha:" + item["entidade"].strip())
+            if o is None or getattr(o, "info", {}).get("tipo") != "ha":
+                o = LuzHomeAssistant(item, self)
+            o.info["modelo"] = (item.get("nome") or item["entidade"]).strip()
+            objs.append(o)
+        return objs
+
+    def _reagrupar_luzes_ha(self):
+        antigos = {m.info["chave"]: m for m in self.mouses}
+        self.mouses = [m for m in self.mouses if m.info.get("tipo") != "ha"] + self._luzes_ha_objetos(antigos)
+
+    def adicionar_luz_ha(self, nome, entidade):
+        entidade = (entidade or "").strip().lower()
+        if not entidade_luz_valida(entidade):
+            raise ValueError(T("Entidade invalida: use o ID de uma luz do Home Assistant, ex.: light.led_pc"))
+        nome = (nome or "").strip() or entidade
+        with self.trava:
+            lista = [x for x in (self.salvos.get("_luzes_ha") or []) if x.get("entidade") != entidade]
+            lista.append({"nome": nome, "entidade": entidade})
+            self.salvos["_luzes_ha"] = lista
+            per = dict(self.salvos.get("_perifericos") or {})
+            atual = dict(per.get("ha:" + entidade) or MOUSE_PADRAO)
+            atual["nome"] = nome
+            per["ha:" + entidade] = atual
+            self.salvos["_perifericos"] = per
+            salvar_config(self.salvos)
+        self._reagrupar_luzes_ha()
+        self._avisar_periferico("ha:" + entidade, "adicionado")
+        return self.mouse("ha:" + entidade)
+
+    def remover_luz_ha(self, entidade):
+        with self.trava:
+            self.salvos["_luzes_ha"] = [x for x in (self.salvos.get("_luzes_ha") or [])
+                                        if x.get("entidade") != entidade]
+            per = dict(self.salvos.get("_perifericos") or {})
+            per.pop("ha:" + entidade, None)
+            self.salvos["_perifericos"] = per
+            salvar_config(self.salvos)
+        antes = self.mouse("ha:" + entidade)
+        self._reagrupar_luzes_ha()
+        self._avisar_periferico("ha:" + entidade, "removido")
+        return antes is not None
+
+    def _avisar_periferico(self, chave, origem):
+        for fn in list(self.ouvintes_perifericos):
+            try:
+                fn(chave, origem)
+            except Exception:
+                pass
 
     # ---- outros dispositivos (mouse) ----
     def config_mouse(self, m):
@@ -1989,11 +2103,7 @@ class Nucleo:
                 salvar_config(self.salvos)
         with self.trava_mouse:
             n = m.aplicar(cfg)
-        for fn in list(self.ouvintes_perifericos):
-            try:
-                fn(m.info["chave"], origem)
-            except Exception:
-                pass
+        self._avisar_periferico(m.info["chave"], origem)
         return n
 
     def mouses_seguir(self, origem="teclado", chave=None):
@@ -2020,7 +2130,8 @@ class Nucleo:
                 try:
                     self.aplicar_mouse(m, cfg, origem=origem)
                 except Exception as e:
-                    self.log(T("  mouse '%s': %s") % (cfg.get("nome"), e))
+                    if m.info.get("tipo") != "ha":      # luz do HA sem MQTT: so fica parada, sem encher o log
+                        self.log(T("  mouse '%s': %s") % (cfg.get("nome"), e))
         threading.Thread(target=trabalho, daemon=True).start()
 
     def teclado(self, chave):
@@ -2843,7 +2954,37 @@ class Ponte:
         self._timer = None
         nucleo.ouvintes.append(self._mudou)
         nucleo.ouvintes_padroes.append(lambda: self.conectado and self.anunciar_padroes())
-        nucleo.ouvintes_perifericos.append(lambda chave, origem: self.publicar_mouse(chave))
+        nucleo.ouvintes_perifericos.append(self._periferico_mudou)
+        nucleo.publicar_luz_ha = self.publicar_luz_ha
+
+    def _periferico_mudou(self, chave, origem):
+        if not self.cli or not self.conectado:
+            return
+        if origem == "removido":
+            self.apagar_periferico(chave)
+        elif origem == "adicionado":
+            self.anunciar_mouses()
+        else:
+            self.publicar_mouse(chave)
+
+    def t_luz_ha(self):
+        return "%s/luz_ha/aplicar" % self._base()
+
+    def publicar_luz_ha(self, cmd):
+        """Manda o efeito para a automacao do HA aplicar na luz (nao fica retido no broker)."""
+        if not self.cli or not self.conectado:
+            return False
+        self.cli.publish(self.t_luz_ha(), json.dumps(cmd), qos=1, retain=False)
+        return True
+
+    def apagar_periferico(self, chave):
+        """Tira do HA as entidades de um dispositivo removido (config vazia apaga)."""
+        pre = self._c()["prefixo_discovery"].strip("/") or "homeassistant"
+        mid = id_teclado(chave)
+        self.cli.publish("%s/light/redragonduo_mouse_%s/config" % (pre, mid), "", qos=1, retain=True)
+        self.cli.publish("%s/switch/redragonduo_mouse_%s_seguir/config" % (pre, mid), "", qos=1, retain=True)
+        self.cli.publish(self.t_mouse(mid, "state"), "", qos=1, retain=True)
+        self.cli.publish(self.t_mouse(mid, "seguir/state"), "", qos=1, retain=True)
 
     # -- topicos --
     def _c(self):
@@ -2902,15 +3043,17 @@ class Ponte:
         for m in self.n.mouses:
             mid = id_teclado(m.info["chave"])
             cfg = self.n.config_mouse(m)
+            luz_ha = m.info.get("tipo") == "ha"
             disp = {"identifiers": ["redragonduo_mouse_%s" % mid], "name": cfg.get("nome") or m.info["modelo"],
-                    "manufacturer": "Logitech", "model": m.info["modelo"],
+                    "manufacturer": "RedragonDuo" if luz_ha else "Logitech",
+                    "model": (T("Luz do Home Assistant (%s)") % m.info["entidade"]) if luz_ha else m.info["modelo"],
                     "sw_version": "%s %s" % (APP_NAME, APP_VERSION)}
             luz = {"name": None, "unique_id": "redragonduo_mouse_%s_luz" % mid, "schema": "json",
                    "command_topic": self.t_mouse(mid, "set"), "state_topic": self.t_mouse(mid, "state"),
                    "availability": disponib, "supported_color_modes": ["rgb"], "brightness": True,
                    "brightness_scale": 255, "effect": True,
                    "effect_list": [T(e) for e in EFEITOS_MOUSE if e != "Desligado"],
-                   "icon": "mdi:mouse", "device": disp}
+                   "icon": "mdi:led-strip-variant" if luz_ha else "mdi:mouse", "device": disp}
             seg = {"name": T("Seguir os teclados"), "unique_id": "redragonduo_mouse_%s_seguir" % mid,
                    "command_topic": self.t_mouse(mid, "seguir/set"), "state_topic": self.t_mouse(mid, "seguir/state"),
                    "availability": disponib, "icon": "mdi:link-variant", "device": disp}
@@ -3500,12 +3643,15 @@ class Ponte:
     def _varrer(self):
         try:
             antes = {t["chave"] for t in self.n.teclados}
+            mouses_antes = {m.info["chave"] for m in self.n.mouses}
             self.n.atualizar_lista()
             novos = [t for t in self._teclados_mqtt() if t["chave"] not in antes]
             if novos and self.conectado:
                 for t in novos:
                     self.anunciar(t)
                 self.publicar_estado_grupo()
+            if self.conectado and {m.info["chave"] for m in self.n.mouses} - mouses_antes:
+                self.anunciar_mouses()           # mouse plugado depois que o app abriu
         except Exception as e:
             self.log(T("MQTT: varredura falhou: %s") % e)
         self._agendar_varredura()
@@ -3870,7 +4016,9 @@ def gui(iniciar_oculto=False):
             self.var_brilho = tk.IntVar(value=cfg["brilho"])
             self.var_veloc = tk.IntVar(value=cfg["velocidade"])
             self.var_seguir = tk.BooleanVar(value=cfg["seguir"])
-            ttk.Label(f, text="\U0001f5b1 %s" % m.info["modelo"], style="Titulo.TLabel", width=18).pack(side="left")
+            luz_ha = m.info.get("tipo") == "ha"
+            ttk.Label(f, text=("\U0001f4a1 %s" if luz_ha else "\U0001f5b1 %s") % m.info["modelo"],
+                      style="Titulo.TLabel", width=18).pack(side="left")
             ttk.Checkbutton(f, text=T("Ligado"), variable=self.var_ligado).pack(side="left", padx=(4, 8))
             ttk.Combobox(f, textvariable=self.var_modo, values=[T(e) for e in EFEITOS_MOUSE], state="readonly",
                          width=24).pack(side="left")
@@ -3884,8 +4032,17 @@ def gui(iniciar_oculto=False):
             ttk.Spinbox(f, from_=0, to=3, textvariable=self.var_veloc, width=3, state="readonly").pack(side="left")
             ttk.Checkbutton(f, text=T("Seguir os teclados"), variable=self.var_seguir,
                             command=self.mudar_seguir).pack(side="left", padx=(12, 0))
+            if luz_ha:
+                ttk.Button(f, text="\u2715", width=3, command=self.remover).pack(side="right", padx=(4, 0))
             ttk.Button(f, text=T("Aplicar"), command=self.aplicar).pack(side="right")
             self.carregar(cfg)
+
+        def remover(self):
+            if messagebox.askyesno(APP_NAME, T("Remover a luz '%s' do app (e do Home Assistant)?")
+                                   % self.m.info["modelo"], parent=root):
+                nucleo.remover_luz_ha(self.m.info["entidade"])
+                _escrever_log(T("Luz '%s' removida.") % self.m.info["modelo"])
+                montar_mouses()
 
         def carregar(self, cfg):
             self.var_ligado.set(cfg.get("ligado", True))
@@ -3897,7 +4054,7 @@ def gui(iniciar_oculto=False):
             self.var_seguir.set(bool(cfg.get("seguir")))
 
         def escolher_cor(self):
-            c = colorchooser.askcolor(color=self.var_cor, parent=root, title=T("Cor do mouse"))
+            c = colorchooser.askcolor(color=self.var_cor, parent=root, title=self.m.info["modelo"])
             if c and c[1]:
                 self.var_cor = c[1]
                 self.amostra.configure(bg=c[1])
@@ -3954,8 +4111,29 @@ def gui(iniciar_oculto=False):
         outros.pack(side="bottom", fill="x", padx=10, pady=(0, 6), before=rodape)
         for m in nucleo.mouses:
             paineis_mouse.append(PainelMouse(outros, m))
-        _escrever_log(T("%d mouse(s) Logitech encontrado(s).") % len(nucleo.mouses))
+        logi = [m for m in nucleo.mouses if m.info.get("tipo") != "ha"]
+        if logi:
+            _escrever_log(T("%d mouse(s) Logitech encontrado(s).") % len(logi))
         nucleo.mouses_seguir(origem="inicio")
+
+    def adicionar_luz_ha():
+        from tkinter import simpledialog
+        entidade = simpledialog.askstring(
+            APP_NAME, T("ID da luz no Home Assistant (ex.: light.led_pc).\n\nPrecisa da automacao do README "
+                        "no HA para aplicar as cores."), initialvalue="light.", parent=root)
+        if not entidade:
+            return
+        nome = simpledialog.askstring(APP_NAME, T("Nome para mostrar no app e no HA:"),
+                                      initialvalue=T("Luz do PC"), parent=root)
+        if nome is None:
+            return
+        try:
+            m = nucleo.adicionar_luz_ha(nome, entidade)
+        except ValueError as e:
+            messagebox.showerror(APP_NAME, str(e), parent=root)
+            return
+        _escrever_log(T("Luz '%s' (%s) adicionada em Outros dispositivos.") % (m.info["modelo"], m.info["entidade"]))
+        montar_mouses()
 
     nucleo.ouvintes_perifericos.append(lambda chave, origem: fila.put(("mouse", chave, origem)))
 
@@ -5762,6 +5940,7 @@ def gui(iniciar_oculto=False):
     m_fer = tk.Menu(barra_menu, tearoff=0)
     m_fer.add_command(label=T("Cores por tecla..."), command=lambda: janela_teclas())
     m_fer.add_command(label=T("Teclas e macros..."), command=lambda: janela_teclas_macros())
+    m_fer.add_command(label=T("Adicionar luz do Home Assistant..."), command=lambda: adicionar_luz_ha())
     m_fer.add_command(label=T("Diagnóstico de dispositivos USB"), command=lambda: fazer_diagnostico())
     m_fer.add_separator()
     m_fer.add_command(label=T("Abrir pasta de configuração"),
@@ -5848,6 +6027,8 @@ def gui(iniciar_oculto=False):
                     for p in paineis:
                         if p.t["chave"] == ev[1]:
                             p.carregar(nucleo.config(p.t))
+                elif tipo == "mouse" and ev[2] in ("adicionado", "removido"):
+                    pass                            # quem adicionou/removeu ja remontou o painel
                 elif tipo == "mouse" and ev[2] != "gui":
                     for p in paineis_mouse:
                         if p.m.info["chave"] == ev[1]:
