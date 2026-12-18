@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.16.1"
+APP_VERSION = "2.17.0"
 
 
 # ---------------------------------------------------------------------------
@@ -375,6 +375,22 @@ TRAD_EN = {
     "Luz '%s' (%s) adicionada em Outros dispositivos.": "Light '%s' (%s) added to Other devices.",
     "Adicionar luz do Home Assistant...": "Add Home Assistant light...",
     "Velocidade do efeito": "Effect speed",
+    "Ciclo sincronizado": "Synced color cycle",
+    "Respira\u00e7\u00e3o": "Breathing", "Respira\u00e7\u00e3o colorida": "Color breathing", "Arco-\u00edris": "Rainbow",
+    "Padr\u00e3o de cores": "Color preset", "Setup PC": "PC setup",
+    "Teclados, mouse e luz do PC juntos": "Keyboards, mouse and PC light together",
+    "HA -> Setup PC (tudo): %s": "HA -> PC setup (all): %s", "Ciclo sincronizado...": "Synced color cycle...",
+    "  Ciclo sincronizado  ": "  Synced color cycle  ",
+    "Ativar: o app troca a cor de todos os aparelhos ao mesmo tempo": "Enable: the app changes the color of every device at the same time",
+    "Trocar de cor a cada": "Change color every", "segundos": "seconds", "graus": "degrees",
+    "Quanto a cor anda a cada troca": "Hue step at each change",
+    "Diferença de cor entre um aparelho e o próximo": "Hue difference from one device to the next",
+    "Efeito nos teclados:": "Keyboard effect:",
+    "A ordem é a da mesa: teclados da esquerda para a direita, depois o mouse e a luz do PC.\nCada troca grava a cor nos teclados: use intervalos longos (15 s ou mais).\nCom o PC bloqueado o ciclo pausa. Também liga/desliga pelo HA (Ciclo sincronizado).":
+        "Desk order: keyboards left to right, then the mouse and the PC light.\nEach change writes the color to the keyboards: use long intervals (15 s or more).\nThe cycle pauses while the PC is locked. Can also be switched in HA (Synced color cycle).",
+    "Valores inválidos no ciclo sincronizado.": "Invalid values in the synced color cycle.",
+    "HA -> ciclo sincronizado %s": "HA -> synced color cycle %s",
+    "  ciclo sincronizado: %s": "  synced color cycle: %s",
     "HA -> '%s': velocidade do efeito %d": "HA -> '%s': effect speed %d",
 }
 
@@ -1932,6 +1948,61 @@ def mouse_seguindo_teclado(cfg_t, cores=None):
     return dict(base, modo="Respiracao (cor escolhida)", cor=cfg_t.get("cor", "#ffffff"))
 
 
+import colorsys
+
+
+def _hsv_de(cor):
+    r, g, b = _cor_rgb(cor)
+    return colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+
+
+def _cor_hsv(h, s, v):
+    r, g, b = colorsys.hsv_to_rgb(h % 1.0, max(0.0, min(1.0, s)), max(0.0, min(1.0, v)))
+    return "#%02x%02x%02x" % tuple(int(round(x * 255)) for x in (r, g, b))
+
+
+def continuar_degrade(mesa, n):
+    """mesa: [(layout, {'fundo', 'teclas'})] da esquerda para a direita. Devolve n cores que
+    continuam, para a direita, o degrade das cores por tecla (mouse, depois a luz do PC...)."""
+    pts, x0 = [], 0.0
+    for lay, cores in mesa:
+        teclas = LAYOUTS_TECLAS.get(lay) or []
+        if not teclas:
+            continue
+        for nome, _rot, x, _y, w, *_ in teclas:
+            c = (cores.get("teclas") or {}).get(nome, cores.get("fundo", "#000000"))
+            if c and c.lower() != "#000000":
+                pts.append((x0 + x + w / 2.0, c))
+        x0 += max(k[2] + k[4] for k in teclas) + 40
+    if not pts or n <= 0:
+        return []
+    fim = max(p[0] for p in pts)
+    janela = max(30.0, x0 * 0.07)
+
+    def media(a, b):
+        sel = [_cor_rgb(c) for x, c in pts if a <= x <= b]
+        if not sel:
+            return None
+        return "#%02x%02x%02x" % tuple(int(round(sum(c[i] for c in sel) / len(sel))) for i in range(3))
+
+    c_fim = media(fim - janela, fim)
+    c_ant = media(fim - 3 * janela, fim - 2 * janela) or c_fim
+    h1, s1, v1 = _hsv_de(c_fim)
+    h0, s0, _v0 = _hsv_de(c_ant)
+    dh = ((h1 - h0 + 0.5) % 1.0) - 0.5          # quanto o matiz anda a cada "passo" na mesa
+    if s1 < 0.15 or s0 < 0.15 or abs(dh) < 0.01:
+        return [c_fim] * n                       # cor unica (ou quase branca): repete a ponta
+    dh = max(-0.2, min(0.2, dh))
+    return [_cor_hsv(h1 + dh * (i + 1), s1, max(v1, 0.6)) for i in range(n)]
+
+
+# Ciclo sincronizado: o proprio app troca a cor de todos os aparelhos ao mesmo tempo, com cada um
+# um pouco "atras" do vizinho da esquerda (teclados -> mouse -> luz do PC), formando uma onda lenta
+# que anda pela mesa. Desligado por padrao: grava a cor nos teclados a cada troca.
+CICLO_PADRAO = {"ativo": False, "intervalo": 15, "avanco": 20, "defasagem": 25, "efeito_teclado": "Cor fixa"}
+EFEITOS_CICLO_TECLADO = ["Cor fixa", "Respiracao (cor escolhida)"]
+
+
 # ---------------------------------------------------------------------------
 # Configuracao salva
 # ---------------------------------------------------------------------------
@@ -2007,6 +2078,7 @@ class Nucleo:
         self.ouvintes = []   # funcoes(chave, origem)
         self.ouvintes_padroes = []
         self.ouvintes_perifericos = []
+        self.ouvintes_ciclo = []
         self.mouses = []
         self.trava_mouse = threading.Lock()
 
@@ -2112,7 +2184,10 @@ class Nucleo:
     def mouses_seguir(self, origem="teclado", chave=None):
         """Os mouses com 'seguir os teclados' ligado copiam o teclado que acabou de mudar
         (ou o da esquerda), em segundo plano. Varias mudancas seguidas viram uma so."""
-        alvo = [m for m in getattr(self, "mouses", []) if self.config_mouse(m).get("seguir")]
+        if self.ciclo_ativo():
+            return                               # o ciclo sincronizado e quem manda nas cores agora
+        todos = list(getattr(self, "mouses", []))
+        alvo = [m for m in todos if self.config_mouse(m).get("seguir")]
         tecs = self.teclados_na_mesa()
         if not alvo or not tecs:
             return
@@ -2126,11 +2201,25 @@ class Nucleo:
                 return                       # chegou mudanca mais nova: ela aplica
             cfg_t = self.config(fonte)
             cores = self.cores_teclas(fonte, int(cfg_t.get("profile", 1)))
+            degrade = []
+            if cfg_t.get("modo") == "Cores por tecla" and cfg_t.get("ligado", True):
+                # cores por tecla: o mouse e a luz do PC continuam o degrade a partir da ponta direita
+                try:
+                    mesa = []
+                    for t in tecs:
+                        ct = self.config(t)
+                        if ct.get("modo") == "Cores por tecla":
+                            mesa.append((layout_do(t, ct), self.cores_teclas(t, int(ct.get("profile", 1)))))
+                    degrade = continuar_degrade(mesa, len(todos))
+                except Exception as e:
+                    self.log(T("  aviso: %s") % e)
             for m in alvo:
                 cfg = dict(self.config_mouse(m))
                 propria = cfg.get("velocidade", 1)
                 cfg.update(mouse_seguindo_teclado(cfg_t, cores))
                 cfg["velocidade"] = propria          # velocidade do pulso e de cada dispositivo
+                if degrade and cfg["modo"] == "Cor fixa":
+                    cfg["cor"] = degrade[todos.index(m)]
                 cfg["ligado"] = cfg["modo"] != "Desligado"
                 try:
                     self.aplicar_mouse(m, cfg, origem=origem)
@@ -2138,6 +2227,87 @@ class Nucleo:
                     if m.info.get("tipo") != "ha":      # luz do HA sem MQTT: so fica parada, sem encher o log
                         self.log(T("  mouse '%s': %s") % (cfg.get("nome"), e))
         threading.Thread(target=trabalho, daemon=True).start()
+
+    # ---- ciclo sincronizado (o app troca a cor de todos juntos) ----
+    def ciclo_config(self):
+        c = dict(CICLO_PADRAO)
+        c.update(self.salvos.get("_ciclo") or {})
+        return c
+
+    def ciclo_ativo(self):
+        return bool((self.salvos.get("_ciclo") or {}).get("ativo"))
+
+    def ciclo_definir(self, **novos):
+        with self.trava:
+            c = self.ciclo_config()
+            c.update({k: v for k, v in novos.items() if k in CICLO_PADRAO})
+            c["intervalo"] = max(5, min(300, int(c["intervalo"])))
+            c["defasagem"] = max(0, min(120, int(c["defasagem"])))
+            c["avanco"] = max(5, min(120, int(c["avanco"])))
+            if c["efeito_teclado"] not in EFEITOS_CICLO_TECLADO:
+                c["efeito_teclado"] = "Cor fixa"
+            self.salvos["_ciclo"] = c
+            salvar_config(self.salvos)
+        for fn in list(getattr(self, "ouvintes_ciclo", [])):
+            try:
+                fn(c["ativo"])
+            except Exception:
+                pass
+        if c["ativo"]:
+            self.ciclo_iniciar()
+            self._ciclo_acordar.set()            # aplica ja a primeira cor
+        else:
+            self.mouses_seguir(origem="ciclo")   # volta a copiar os teclados
+        return c
+
+    def ciclo_iniciar(self):
+        if getattr(self, "_ciclo_fio", None) and self._ciclo_fio.is_alive():
+            return
+        self._ciclo_acordar = getattr(self, "_ciclo_acordar", None) or threading.Event()
+        self._ciclo_fio = threading.Thread(target=self._ciclo_laco, daemon=True)
+        self._ciclo_fio.start()
+
+    def _ciclo_laco(self):
+        while True:
+            if self.ciclo_ativo():
+                try:
+                    self.ciclo_passo()
+                except Exception as e:
+                    self.log(T("  ciclo sincronizado: %s") % e)
+            self._ciclo_acordar.wait(self.ciclo_config()["intervalo"])
+            self._ciclo_acordar.clear()
+
+    def ciclo_passo(self, bloqueado=None):
+        """Uma troca de cor: teclados da esquerda para a direita, depois mouse e luz do PC."""
+        if bloqueado is None:
+            bloqueado = pc_bloqueado()
+        if bloqueado:
+            return []                            # PC bloqueado: vale o perfil de bloqueio
+        c = self.ciclo_config()
+        h = getattr(self, "_ciclo_h", 0.0)
+        self._ciclo_h = (h + c["avanco"] / 360.0) % 1.0
+        aplicados = []
+        for i, t in enumerate(self.teclados_na_mesa()):
+            cor = _cor_hsv(h - i * c["defasagem"] / 360.0, 1.0, 1.0)
+            cfg = dict(self.config(t))
+            cfg.update(modo=c["efeito_teclado"], cor=cor, arcoiris=False, ligado=True)
+            try:
+                self.aplicar(t, cfg, origem="ciclo")
+                aplicados.append(cor)
+            except Exception as e:
+                self.log(T("  ciclo sincronizado: %s") % e)
+        base = len(aplicados)
+        for j, m in enumerate(list(getattr(self, "mouses", []))):
+            cor = _cor_hsv(h - (base + j) * c["defasagem"] / 360.0, 1.0, 1.0)
+            cfg = dict(self.config_mouse(m))
+            cfg.update(modo="Cor fixa", cor=cor, ligado=True)
+            try:
+                self.aplicar_mouse(m, cfg, origem="ciclo", salvar=False)
+                aplicados.append(cor)
+            except Exception as e:
+                if m.info.get("tipo") != "ha":
+                    self.log(T("  ciclo sincronizado: %s") % e)
+        return aplicados
 
     def teclado(self, chave):
         for t in self.teclados:
@@ -2880,6 +3050,12 @@ MQTT_PADRAO = {
     "aplicar_ao_iniciar": True,
 }
 EFEITOS_HA = [m for m in MODOS if m != "Desligado"]
+# "Setup PC (tudo)": uma luz so no HA que comanda teclados, mouse e luz do PC juntos.
+EFEITOS_MESA = ["Cor fixa", "Respira\u00e7\u00e3o", "Respira\u00e7\u00e3o colorida", "Arco-\u00edris", "Chuva",
+                "Padr\u00e3o de cores", "Ciclo sincronizado"]
+MESA_PARA_TECLADO = {"Cor fixa": ("Cor fixa", False), "Respira\u00e7\u00e3o": ("Respiracao (cor escolhida)", False),
+                     "Respira\u00e7\u00e3o colorida": ("Respiracao colorida", False),
+                     "Arco-\u00edris": ("Onda horizontal", True), "Chuva": ("Chuva", False)}
 
 
 def mqtt_config(salvos):
@@ -2960,6 +3136,7 @@ class Ponte:
         nucleo.ouvintes.append(self._mudou)
         nucleo.ouvintes_padroes.append(lambda: self.conectado and self.anunciar_padroes())
         nucleo.ouvintes_perifericos.append(self._periferico_mudou)
+        nucleo.ouvintes_ciclo.append(lambda ativo: self.publicar_ciclo())
         nucleo.publicar_luz_ha = self.publicar_luz_ha
 
     def _periferico_mudou(self, chave, origem):
@@ -2971,6 +3148,99 @@ class Ponte:
             self.anunciar_mouses()
         else:
             self.publicar_mouse(chave)
+
+    def t_ciclo(self, sufixo):
+        return "%s/grupo/ciclo/%s" % (self._base(), sufixo)
+
+    def publicar_ciclo(self):
+        if self.cli and self.conectado:
+            self.cli.publish(self.t_ciclo("state"), "ON" if self.n.ciclo_ativo() else "OFF", qos=1, retain=True)
+            self.publicar_mesa()
+
+    def t_mesa(self, sufixo):
+        return "%s/mesa/%s" % (self._base(), sufixo)
+
+    def estado_mesa(self):
+        est = dict(self.estado_grupo())
+        est.pop("effect", None)
+        tecs = self._teclados_mqtt()
+        if self.n.ciclo_ativo():
+            est["effect"] = T("Ciclo sincronizado")
+        elif tecs:
+            cfg = self.n.config(tecs[0])
+            if cfg.get("arcoiris"):
+                est["effect"] = T("Arco-\u00edris")
+            elif cfg.get("modo") == "Cores por tecla":
+                est["effect"] = T("Padr\u00e3o de cores")
+            else:
+                for nome, (modo, arco) in MESA_PARA_TECLADO.items():
+                    if modo == cfg.get("modo") and not arco:
+                        est["effect"] = T(nome)
+        return est
+
+    def publicar_mesa(self):
+        if self.cli and self.conectado:
+            self.cli.publish(self.t_mesa("state"), json.dumps(self.estado_mesa()), qos=1, retain=True)
+
+    def anunciar_mesa(self):
+        pre = self._c()["prefixo_discovery"].strip("/") or "homeassistant"
+        luz = {"name": None, "unique_id": "redragonduo_mesa_luz", "schema": "json",
+               "command_topic": self.t_mesa("set"), "state_topic": self.t_mesa("state"),
+               "availability": [{"topic": self.t_status(), "payload_available": "online",
+                                 "payload_not_available": "offline"}],
+               "supported_color_modes": ["rgb"], "brightness": True, "brightness_scale": 255,
+               "effect": True, "effect_list": [T(e) for e in EFEITOS_MESA], "icon": "mdi:desktop-tower-monitor",
+               "device": {"identifiers": ["redragonduo_mesa"], "name": T("Setup PC"), "manufacturer": "RedragonDuo",
+                          "model": T("Teclados, mouse e luz do PC juntos"),
+                          "sw_version": "%s %s" % (APP_NAME, APP_VERSION)}}
+        self.cli.publish("%s/light/redragonduo_mesa/config" % pre, json.dumps(luz), qos=1, retain=True)
+        self.cli.subscribe(self.t_mesa("set"), qos=1)
+        self.publicar_mesa()
+
+    def tratar_mesa(self, payload):
+        """Comando da luz 'Setup PC': vale para tudo. Mouse e luz do PC voltam a seguir os teclados."""
+        cmd = json.loads(payload)
+        efeito = T_volta(cmd["effect"], EFEITOS_MESA) if "effect" in cmd else None
+        self.log(T("HA -> Setup PC (tudo): %s") % payload.strip())
+        with self.n.trava:
+            per = dict(self.n.salvos.get("_perifericos") or {})
+            for m in self.n.mouses:
+                c = dict(self.n.config_mouse(m))
+                c["seguir"] = True
+                per[m.info["chave"]] = c
+            self.n.salvos["_perifericos"] = per
+            salvar_config(self.n.salvos)
+        if efeito == "Ciclo sincronizado":
+            if "brightness" in cmd:
+                for t in self._teclados_mqtt():
+                    self.n.aplicar(t, aplicar_comando_ha(self.n.config(t), {"brightness": cmd["brightness"]}),
+                                   origem="mqtt")
+            self.n.ciclo_definir(ativo=True)
+            self.publicar_mesa()
+            return
+        if self.n.ciclo_ativo() and (efeito or "color" in cmd or str(cmd.get("state", "")).upper() == "OFF"):
+            self.n.ciclo_definir(ativo=False)
+        if efeito == "Padr\u00e3o de cores":
+            nome = self.n.salvos.get("_padrao_atual") or (self.n.todos_padroes() or [{}])[0].get("nome")
+            if nome:
+                self.n.aplicar_padrao(nome, origem="mqtt")
+        base = {k: v for k, v in cmd.items() if k != "effect"}
+        for t in self._teclados_mqtt():
+            try:
+                novo = aplicar_comando_ha(self.n.config(t), base)
+                if efeito in MESA_PARA_TECLADO:
+                    novo["modo"], novo["arcoiris"] = MESA_PARA_TECLADO[efeito]
+                elif efeito == "Padr\u00e3o de cores":
+                    novo["modo"], novo["arcoiris"] = "Cores por tecla", False
+                elif "color" in cmd and novo.get("modo") == "Cores por tecla":
+                    novo["modo"] = "Cor fixa"             # escolheu uma cor: a mesa toda fica nela
+                self.n.aplicar(t, novo, origem="mqtt")
+            except Exception as e:
+                self.log(T("  ERRO em '%s': %s") % (self.n.config(t).get("nome") or t["chave"], e))
+        self.n.mouses_seguir(origem="mqtt")
+        for m in self.n.mouses:
+            self.publicar_mouse(m.info["chave"])
+        self.publicar_mesa()
 
     def t_luz_ha(self):
         return "%s/luz_ha/aplicar" % self._base()
@@ -3463,6 +3733,18 @@ class Ponte:
         for campo in self.CAMPOS_BLOQUEIO:
             self.cli.subscribe(self.t_bloq(campo, "set"), qos=1)
         self.publicar_bloqueio()
+        ciclo = {
+            "name": T("Ciclo sincronizado"),
+            "unique_id": "redragonduo_grupo_ciclo",
+            "command_topic": self.t_ciclo("set"),
+            "state_topic": self.t_ciclo("state"),
+            "icon": "mdi:palette-swatch-variant",
+            "availability": luz["availability"],
+            "device": disp,
+        }
+        self.cli.publish("%s/switch/redragonduo_grupo_ciclo/config" % pre, json.dumps(ciclo), qos=1, retain=True)
+        self.cli.subscribe(self.t_ciclo("set"), qos=1)
+        self.publicar_ciclo()
         # remove o sensor antigo "PC em uso" (v2.6.0): config vazia apaga a entidade no HA
         self.cli.publish("%s/binary_sensor/redragonduo_grupo_pc_em_uso/config" % pre, "", qos=1, retain=True)
         self.cli.publish("%s/grupo/pc_em_uso/state" % self._base(), "", qos=1, retain=True)
@@ -3470,6 +3752,7 @@ class Ponte:
         self.anunciar_padroes()
         self.anunciar_macro()
         self.anunciar_mouses()
+        self.anunciar_mesa()
         self.publicar_estado_grupo()
 
     def estado_grupo(self):
@@ -3487,6 +3770,7 @@ class Ponte:
         if not self.cli or not self.conectado:
             return
         self.cli.publish(self.t_grupo_estado(), json.dumps(self.estado_grupo()), qos=1, retain=True)
+        self.publicar_mesa()
         tecs = self._teclados_mqtt()
         arco = any(self.n.config(t).get("arcoiris") for t in tecs)
         self.cli.publish(self.t_grupo_arco_estado(), "ON" if arco else "OFF", qos=1, retain=True)
@@ -3623,6 +3907,14 @@ class Ponte:
                 if self.ao_mudar_bloqueio:
                     self.ao_mudar_bloqueio()
                 return
+        if topico == self.t_mesa("set"):
+            self.tratar_mesa(payload)
+            return
+        if topico == self.t_ciclo("set"):
+            ativo = payload.strip().upper() == "ON"
+            self.log(T("HA -> ciclo sincronizado %s") % payload.strip())
+            self.n.ciclo_definir(ativo=ativo)
+            return
         if topico == self.t_grupo_sync_cmd():
             self.log(T("HA -> Teclados: sincronizar efeitos"))
             self.n.sincronizar()
@@ -4144,6 +4436,8 @@ def gui(iniciar_oculto=False):
         if logi:
             _escrever_log(T("%d mouse(s) Logitech encontrado(s).") % len(logi))
         nucleo.mouses_seguir(origem="inicio")
+        if nucleo.ciclo_ativo():
+            nucleo.ciclo_iniciar()
 
     def adicionar_luz_ha():
         from tkinter import simpledialog
@@ -5718,6 +6012,33 @@ def gui(iniciar_oculto=False):
                            "Use o mesmo efeito e a mesma velocidade nos dois."),
                   style="Dica.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(8, 0))
 
+        # --- aba 4: ciclo sincronizado
+        a4 = ttk.Frame(abas, padding=12)
+        abas.add(a4, text=T("  Ciclo sincronizado  "))
+        cc = nucleo.ciclo_config()
+        v_cic = tk.BooleanVar(value=bool(cc["ativo"]))
+        v_int = tk.IntVar(value=int(cc["intervalo"]))
+        v_def = tk.IntVar(value=int(cc["defasagem"]))
+        v_ava = tk.IntVar(value=int(cc["avanco"]))
+        v_efc = tk.StringVar(value=T(cc["efeito_teclado"]))
+        ttk.Checkbutton(a4, text=T("Ativar: o app troca a cor de todos os aparelhos ao mesmo tempo"),
+                        variable=v_cic).grid(row=0, column=0, columnspan=3, sticky="w")
+        for r, (rot, var, de, ate, inc, un) in enumerate((
+                (T("Trocar de cor a cada"), v_int, 5, 300, 5, T("segundos")),
+                (T("Quanto a cor anda a cada troca"), v_ava, 5, 120, 5, T("graus")),
+                (T("Diferença de cor entre um aparelho e o próximo"), v_def, 0, 120, 5, T("graus"))), 1):
+            ttk.Label(a4, text=rot).grid(row=r, column=0, sticky="w", pady=(8 if r == 1 else 2, 2))
+            ttk.Spinbox(a4, from_=de, to=ate, increment=inc, textvariable=var, width=5).grid(
+                row=r, column=1, sticky="w", padx=6)
+            ttk.Label(a4, text=un).grid(row=r, column=2, sticky="w")
+        ttk.Label(a4, text=T("Efeito nos teclados:")).grid(row=4, column=0, sticky="w", pady=2)
+        ttk.Combobox(a4, textvariable=v_efc, values=[T(e) for e in EFEITOS_CICLO_TECLADO], state="readonly",
+                     width=24).grid(row=4, column=1, columnspan=2, sticky="w", padx=6)
+        ttk.Label(a4, text=T("A ordem é a da mesa: teclados da esquerda para a direita, depois o mouse e a luz do PC.\n"
+                           "Cada troca grava a cor nos teclados: use intervalos longos (15 s ou mais).\n"
+                           "Com o PC bloqueado o ciclo pausa. Também liga/desliga pelo HA (Ciclo sincronizado)."),
+                  style="Dica.TLabel").grid(row=5, column=0, columnspan=3, sticky="w", pady=(10, 0))
+
         abas.select(aba)
 
         def salvar():
@@ -5732,6 +6053,13 @@ def gui(iniciar_oculto=False):
                                               "no_desligar": bool(v_desl.get())}
                 nucleo.salvos["_perfil_mestre"] = nomes.get(v_mestre.get(), "")
                 nucleo.salvar()
+            try:
+                nucleo.ciclo_definir(ativo=bool(v_cic.get()), intervalo=int(v_int.get()), avanco=int(v_ava.get()),
+                                     defasagem=int(v_def.get()),
+                                     efeito_teclado=T_volta(v_efc.get(), EFEITOS_CICLO_TECLADO))
+            except (ValueError, tk.TclError):
+                messagebox.showerror(APP_NAME, T("Valores inválidos no ciclo sincronizado."), parent=w)
+                return
             var_auto_sync.set(minutos)
             agendar_sync()
             monitor.reiniciar()
@@ -5952,6 +6280,7 @@ def gui(iniciar_oculto=False):
     m_cfg.add_command(label=T("Automações..."), command=lambda: janela_automacoes(0))
     m_cfg.add_command(label=T("Perfil espelhado..."), command=lambda: janela_automacoes(1))
     m_cfg.add_command(label=T("Ressincronização automática..."), command=lambda: janela_automacoes(2))
+    m_cfg.add_command(label=T("Ciclo sincronizado..."), command=lambda: janela_automacoes(3))
     m_cfg.add_separator()
     m_cfg.add_checkbutton(label=T("Iniciar com o Windows"), variable=var_inicio, command=alternar_inicio)
     m_idioma = tk.Menu(m_cfg, tearoff=0)

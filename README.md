@@ -113,6 +113,16 @@ python redragon_duo.py --list   lista os teclados encontrados
 3. A ordem das cores e o brilho máximo de cada teclado também valem para os comandos do HA. O slider de brilho do HA (0–255) vira os níveis 1 até o brilho máximo.
 4. Para o app abrir escondido na bandeja logo depois do login, marque **Configurações → Iniciar com o Windows**. O app cria uma tarefa agendada "ao fazer logon" (o Windows pede permissão de administrador), que abre bem mais cedo do que a pasta Inicializar. Desmarque para remover. Se houver um atalho antigo na pasta Inicializar, o app oferece apagá-lo. Fechar a janela só esconde o app, e a ponte com o HA continua. Para sair de vez: botão direito no ícone → **Sair**.
 
+### Setup PC (tudo junto)
+
+No HA aparece a luz **Setup PC**, que comanda teclados, mouse e luz do PC de uma vez: liga/desliga, cor, brilho e efeito (**Cor fixa, Respiração, Respiração colorida, Arco-íris, Chuva, Padrão de cores, Ciclo sincronizado**). Ao usar o Setup PC, o mouse e a luz do PC voltam a **seguir os teclados**.
+
+A ordem da mesa é: teclados da esquerda para a direita, depois o mouse, depois a luz do PC. Com **Cores por tecla** (padrões), o mouse e a luz do PC continuam o degradê a partir da ponta direita do último teclado. Efeitos animados do próprio teclado (arco-íris, respiração colorida) não dá para emendar: o teclado não informa ao app qual cor está mostrando, então o mouse e a luz do PC fazem o ciclo deles.
+
+### Ciclo sincronizado
+
+Desligado por padrão. Liga em **Configurações → Ciclo sincronizado...**, no interruptor **Ciclo sincronizado** do HA ou no efeito "Ciclo sincronizado" do Setup PC. O próprio app troca a cor de todos ao mesmo tempo, com cada aparelho um pouco atrás do vizinho da esquerda: as cores andam pela mesa, dos teclados até a luz do PC. Dá para ajustar o intervalo entre trocas (5–300 s, padrão 15 s), quanto a cor anda a cada troca, a diferença entre um aparelho e o próximo e se os teclados ficam em cor fixa ou respiração. Cada troca grava a cor nos teclados, por isso o intervalo mínimo é 5 s; prefira 15 s ou mais. Com o PC bloqueado o ciclo pausa. Escolher uma cor ou outro efeito no Setup PC desliga o ciclo.
+
 ### Luzes do Home Assistant (ex.: fans do PC)
 
 Serve para luzes que o app não acessa direto, mas que o HA já controla: por exemplo uma controladora Matter (Zemismart ZML3) ou WLED ligada na entrada "PC INPUT +GRB" da controladora de fans.
