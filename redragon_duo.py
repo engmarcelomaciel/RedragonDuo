@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.16.0"
+APP_VERSION = "2.16.1"
 
 
 # ---------------------------------------------------------------------------
@@ -374,6 +374,8 @@ TRAD_EN = {
     "Luz do PC": "PC light",
     "Luz '%s' (%s) adicionada em Outros dispositivos.": "Light '%s' (%s) added to Other devices.",
     "Adicionar luz do Home Assistant...": "Add Home Assistant light...",
+    "Velocidade do efeito": "Effect speed",
+    "HA -> '%s': velocidade do efeito %d": "HA -> '%s': effect speed %d",
 }
 
 
@@ -1757,7 +1759,8 @@ LOGI_MOUSES = {0xC08F: "G403 HERO", 0xC083: "G403 Prodigy", 0xC082: "G403 (cabo)
 EFEITOS_MOUSE = ["Cor fixa", "Respiracao (cor escolhida)", "Ciclo de cores", "Desligado"]
 LOGI_EFEITO_ID = {"Desligado": 0x0000, "Cor fixa": 0x0001, "Ciclo de cores": 0x0003,
                   "Respiracao (cor escolhida)": 0x000A}
-PERIODO_VELOC = {0: 9000, 1: 6000, 2: 3500, 3: 1800}
+PERIODO_VELOC = {0: 4000, 1: 2500, 2: 1600, 3: 1000}     # ms por ciclo (respiracao / ciclo de cores)
+PERIODO_MIN_LUZ_HA = 1.6                                 # s: luz via HA recebe um comando a cada meio periodo
 MOUSE_PADRAO = {"nome": "", "ligado": True, "modo": "Cor fixa", "cor": "#00ff41", "brilho": 100,
                 "velocidade": 1, "seguir": True}
 
@@ -1834,7 +1837,7 @@ class MouseLogitech:
         r, g, b = _cor_rgb(cfg.get("cor", "#ffffff"))
         k = max(0, min(100, int(cfg.get("brilho", 100)))) / 100.0
         r, g, b = [int(round(x * k)) for x in (r, g, b)]
-        per = PERIODO_VELOC.get(int(cfg.get("velocidade", 1)), 6000)
+        per = PERIODO_VELOC.get(int(cfg.get("velocidade", 1)), 2500)
         eid = LOGI_EFEITO_ID.get(modo, 0x0001)
         if eid not in efeitos:
             if eid == 0x000A and 0x0002 in efeitos:
@@ -1889,7 +1892,7 @@ def comando_luz_ha(entidade, cfg):
     brilho = max(1, min(100, int(cfg.get("brilho", 100))))
     return {"entity_id": entidade, "efeito": EFEITO_LUZ_HA.get(modo, "fixo"), "rgb": [r, g, b],
             "brilho": int(round(255 * brilho / 100)),
-            "periodo": PERIODO_VELOC.get(int(cfg.get("velocidade", 1)), 6000) / 1000.0}
+            "periodo": max(PERIODO_MIN_LUZ_HA, PERIODO_VELOC.get(int(cfg.get("velocidade", 1)), 2500) / 1000.0)}
 
 
 class LuzHomeAssistant:
@@ -2125,7 +2128,9 @@ class Nucleo:
             cores = self.cores_teclas(fonte, int(cfg_t.get("profile", 1)))
             for m in alvo:
                 cfg = dict(self.config_mouse(m))
+                propria = cfg.get("velocidade", 1)
                 cfg.update(mouse_seguindo_teclado(cfg_t, cores))
+                cfg["velocidade"] = propria          # velocidade do pulso e de cada dispositivo
                 cfg["ligado"] = cfg["modo"] != "Desligado"
                 try:
                     self.aplicar_mouse(m, cfg, origem=origem)
@@ -2983,6 +2988,8 @@ class Ponte:
         mid = id_teclado(chave)
         self.cli.publish("%s/light/redragonduo_mouse_%s/config" % (pre, mid), "", qos=1, retain=True)
         self.cli.publish("%s/switch/redragonduo_mouse_%s_seguir/config" % (pre, mid), "", qos=1, retain=True)
+        self.cli.publish("%s/number/redragonduo_mouse_%s_velocidade/config" % (pre, mid), "", qos=1, retain=True)
+        self.cli.publish(self.t_mouse(mid, "speed/state"), "", qos=1, retain=True)
         self.cli.publish(self.t_mouse(mid, "state"), "", qos=1, retain=True)
         self.cli.publish(self.t_mouse(mid, "seguir/state"), "", qos=1, retain=True)
 
@@ -3057,6 +3064,13 @@ class Ponte:
             seg = {"name": T("Seguir os teclados"), "unique_id": "redragonduo_mouse_%s_seguir" % mid,
                    "command_topic": self.t_mouse(mid, "seguir/set"), "state_topic": self.t_mouse(mid, "seguir/state"),
                    "availability": disponib, "icon": "mdi:link-variant", "device": disp}
+            vel = {"name": T("Velocidade do efeito"), "unique_id": "redragonduo_mouse_%s_velocidade" % mid,
+                   "command_topic": self.t_mouse(mid, "speed/set"), "state_topic": self.t_mouse(mid, "speed/state"),
+                   "min": 0, "max": 3, "step": 1, "mode": "slider", "icon": "mdi:speedometer",
+                   "availability": disponib, "device": disp}
+            self.cli.publish("%s/number/redragonduo_mouse_%s_velocidade/config" % (pre, mid), json.dumps(vel),
+                             qos=1, retain=True)
+            self.cli.subscribe(self.t_mouse(mid, "speed/set"), qos=1)
             self.cli.publish("%s/light/redragonduo_mouse_%s/config" % (pre, mid), json.dumps(luz), qos=1, retain=True)
             self.cli.publish("%s/switch/redragonduo_mouse_%s_seguir/config" % (pre, mid), json.dumps(seg),
                              qos=1, retain=True)
@@ -3077,13 +3091,28 @@ class Ponte:
                "effect": T(cfg.get("modo") if cfg.get("modo") in EFEITOS_MOUSE[:3] else "Cor fixa")}
         self.cli.publish(self.t_mouse(mid, "state"), json.dumps(est), qos=1, retain=True)
         self.cli.publish(self.t_mouse(mid, "seguir/state"), "ON" if cfg.get("seguir") else "OFF", qos=1, retain=True)
+        self.cli.publish(self.t_mouse(mid, "speed/state"), str(int(cfg.get("velocidade", 1))), qos=1, retain=True)
 
     def _tratar_mouse(self, topico, payload):
         for m in self.n.mouses:
             mid = id_teclado(m.info["chave"])
-            if topico not in (self.t_mouse(mid, "set"), self.t_mouse(mid, "seguir/set")):
+            if topico not in (self.t_mouse(mid, "set"), self.t_mouse(mid, "seguir/set"), self.t_mouse(mid, "speed/set")):
                 continue
             cfg = dict(self.n.config_mouse(m))
+            if topico.endswith("speed/set"):
+                cfg["velocidade"] = max(0, min(3, int(round(float(payload)))))
+                self.log(T("HA -> '%s': velocidade do efeito %d") % (cfg["nome"], cfg["velocidade"]))
+                if cfg.get("seguir"):
+                    with self.n.trava:
+                        per = dict(self.n.salvos.get("_perifericos") or {})
+                        per[m.info["chave"]] = cfg
+                        self.n.salvos["_perifericos"] = per
+                        salvar_config(self.n.salvos)
+                    self.n.mouses_seguir(origem="mqtt")
+                else:
+                    self.n.aplicar_mouse(m, cfg, origem="mqtt")
+                self.publicar_mouse(m.info["chave"])
+                return True
             if topico.endswith("seguir/set"):
                 cfg["seguir"] = payload.strip().upper() == "ON"
                 self.log(T("HA -> mouse '%s': seguir os teclados %s") % (cfg["nome"], payload.strip()))

@@ -117,7 +117,7 @@ python redragon_duo.py --list   lista os teclados encontrados
 
 Serve para luzes que o app não acessa direto, mas que o HA já controla: por exemplo uma controladora Matter (Zemismart ZML3) ou WLED ligada na entrada "PC INPUT +GRB" da controladora de fans.
 
-1. No app: **Ferramentas → Adicionar luz do Home Assistant...**, informe o ID da luz (ex.: `light.escritorio_led_pc`) e um nome. Ela aparece em **Outros dispositivos**, com as mesmas opções do mouse (cor fixa, respiração, ciclo de cores, brilho, velocidade e **Seguir os teclados**). O botão ✕ remove.
+1. No app: **Ferramentas → Adicionar luz do Home Assistant...**, informe o ID da luz (ex.: `light.escritorio_led_pc`) e um nome. Ela aparece em **Outros dispositivos**, com as mesmas opções do mouse (cor fixa, respiração, ciclo de cores, brilho, velocidade e **Seguir os teclados**). A velocidade do pulso é de cada dispositivo (0 = 4 s, 1 = 2,5 s, 2 = 1,6 s, 3 = 1 s por ciclo; na luz do HA o mínimo é 1,6 s), mesmo seguindo os teclados; no HA ela aparece como **Velocidade do efeito**. O botão ✕ remove.
 2. No HA aparece um dispositivo com esse nome, com uma luz e o interruptor **Seguir os teclados**.
 3. O app só publica o comando em `redragonduo/luz_ha/aplicar` (JSON: `entity_id`, `efeito` = `fixo|respiracao|ciclo|desligado`, `rgb`, `brilho` 0–255, `periodo` em segundos). Quem aplica na luz é esta automação do HA (cole em **Configurações → Automações → Criar → Editar em YAML**):
 
