@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.17.0"
+APP_VERSION = "2.17.1"
 
 
 # ---------------------------------------------------------------------------
@@ -1999,7 +1999,7 @@ def continuar_degrade(mesa, n):
 # Ciclo sincronizado: o proprio app troca a cor de todos os aparelhos ao mesmo tempo, com cada um
 # um pouco "atras" do vizinho da esquerda (teclados -> mouse -> luz do PC), formando uma onda lenta
 # que anda pela mesa. Desligado por padrao: grava a cor nos teclados a cada troca.
-CICLO_PADRAO = {"ativo": False, "intervalo": 15, "avanco": 20, "defasagem": 25, "efeito_teclado": "Cor fixa"}
+CICLO_PADRAO = {"ativo": False, "intervalo": 15, "avanco": 20, "defasagem": 0, "efeito_teclado": "Cor fixa", "v": 2}
 EFEITOS_CICLO_TECLADO = ["Cor fixa", "Respiracao (cor escolhida)"]
 
 
@@ -2166,6 +2166,14 @@ class Nucleo:
             d.update((self.salvos.get("_perifericos") or {}).get(m.info["chave"]) or {})
             return d
 
+    def config_mouse_atual(self, m):
+        """O que o aparelho esta mostrando agora (durante o ciclo sincronizado, a cor da vez)."""
+        cfg = self.config_mouse(m)
+        vivo = getattr(self, "cfg_ao_vivo", {}).get(m.info["chave"])
+        if self.ciclo_ativo() and vivo:
+            cfg = dict(vivo, seguir=cfg.get("seguir"), velocidade=cfg.get("velocidade", 1))
+        return cfg
+
     def mouse(self, chave):
         return next((m for m in getattr(self, "mouses", []) if m.info["chave"] == chave), None)
 
@@ -2231,7 +2239,11 @@ class Nucleo:
     # ---- ciclo sincronizado (o app troca a cor de todos juntos) ----
     def ciclo_config(self):
         c = dict(CICLO_PADRAO)
-        c.update(self.salvos.get("_ciclo") or {})
+        salvo = dict(self.salvos.get("_ciclo") or {})
+        if salvo.get("v", 1) < 2:
+            salvo.pop("defasagem", None)         # 2.17.0 vinha com 25 graus: agora todos na mesma cor
+        c.update(salvo)
+        c["v"] = CICLO_PADRAO["v"]
         return c
 
     def ciclo_ativo(self):
@@ -2257,6 +2269,7 @@ class Nucleo:
             self.ciclo_iniciar()
             self._ciclo_acordar.set()            # aplica ja a primeira cor
         else:
+            self.cfg_ao_vivo = {}
             self.mouses_seguir(origem="ciclo")   # volta a copiar os teclados
         return c
 
@@ -2302,6 +2315,8 @@ class Nucleo:
             cfg = dict(self.config_mouse(m))
             cfg.update(modo="Cor fixa", cor=cor, ligado=True)
             try:
+                self.cfg_ao_vivo = getattr(self, "cfg_ao_vivo", {})
+                self.cfg_ao_vivo[m.info["chave"]] = cfg   # o HA mostra a cor de agora, sem gravar
                 self.aplicar_mouse(m, cfg, origem="ciclo", salvar=False)
                 aplicados.append(cor)
             except Exception as e:
@@ -3353,7 +3368,7 @@ class Ponte:
         if not m or not self.cli or not self.conectado:
             return
         mid = id_teclado(chave)
-        cfg = self.n.config_mouse(m)
+        cfg = self.n.config_mouse_atual(m)
         r, g, b = _cor_rgb(cfg.get("cor", "#ffffff"))
         ligado = cfg.get("ligado", True) and cfg.get("modo") != "Desligado"
         est = {"state": "ON" if ligado else "OFF", "brightness": int(round(255 * int(cfg.get("brilho", 100)) / 100)),
@@ -6390,7 +6405,7 @@ def gui(iniciar_oculto=False):
                 elif tipo == "mouse" and ev[2] != "gui":
                     for p in paineis_mouse:
                         if p.m.info["chave"] == ev[1]:
-                            p.carregar(nucleo.config_mouse(p.m))
+                            p.carregar(nucleo.config_mouse_atual(p.m))
                 elif tipo == "atualizacao":
                     oferecer_atualizacao(ev[1], ev[2], ev[3])
                 elif tipo == "instalar":
