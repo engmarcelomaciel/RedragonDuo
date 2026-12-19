@@ -26,7 +26,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.18.2"
+APP_VERSION = "2.18.3"
 
 
 # ---------------------------------------------------------------------------
@@ -399,7 +399,7 @@ TRAD_EN = {
     "protocolo Tuya BLE %d ainda nao suportado": "Tuya BLE protocol %d not supported yet",
     "Luz Bluetooth '%s' conectada.": "Bluetooth light '%s' connected.",
     "a luz recusou o comando (codigo %d)": "the light rejected the command (code %d)",
-    "Luz Bluetooth": "Bluetooth light",
+    "Luz Bluetooth": "Bluetooth light", "presente": "present", "vazio": "empty",
     "Ciclo sincronizado": "Synced color cycle",
     "Respira\u00e7\u00e3o": "Breathing", "Respira\u00e7\u00e3o colorida": "Color breathing", "Arco-\u00edris": "Rainbow",
     "Padr\u00e3o de cores": "Color preset", "Setup PC": "PC setup",
@@ -2063,6 +2063,15 @@ class TuyaNuvem:
             item = {k: d.get(k) or "" for k in ("id", "name", "local_key", "uuid", "category",
                                                "product_id", "product_name")}
             item["erros"] = []
+
+            def resumo(nome, det):
+                det = det or {}
+                item["erros"].append("%s: local_key %s, uuid %s, sub=%s" % (
+                    nome, T("presente") if det.get("local_key") else T("vazio"),
+                    T("presente") if det.get("uuid") else T("vazio"), det.get("sub", "?")))
+            resumo("associated-users", d)
+            if d["id"] in por_uid:
+                resumo("users/devices", por_uid[d["id"]])
             fontes = [por_uid.get(d["id"])]
             # desde 2023 a lista nem sempre traz a chave/uuid: pergunta o detalhe do aparelho
             for rota in ("/v2.0/cloud/thing/%s", "/v1.1/iot-03/devices/%s", "/v1.0/devices/%s"):
@@ -2075,6 +2084,7 @@ class TuyaNuvem:
                     break
                 try:
                     fontes = [self._req(rota % d["id"], tok) or {}]
+                    resumo(rota.split("/%s")[0], fontes[0])
                 except Exception as e:
                     item["erros"].append("%s: %s" % (rota.split("/%s")[0], e))
             for det in fontes:
@@ -2628,7 +2638,7 @@ class Nucleo:
     def adicionar_luz_ble(self, disp, nome=None):
         """disp: um item de TuyaNuvem.dispositivos()."""
         if not disp.get("local_key") or not disp.get("id"):
-            detalhe = "\n".join((disp.get("erros") or [])[:4])
+            detalhe = "\n".join((disp.get("erros") or [])[:8])
             raise ValueError(T("A Tuya nao mandou a chave desse dispositivo.") + "\n\n" + T("Na plataforma Tuya, em Devices, mude a permissao (Device Permission) desse aparelho de Read para Control e busque de novo.")
                              + ("\n\n" + detalhe if detalhe else ""))
         if not disp.get("mac") and not disp.get("uuid"):
