@@ -26,7 +26,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.18.0"
+APP_VERSION = "2.18.1"
 
 
 # ---------------------------------------------------------------------------
@@ -390,6 +390,8 @@ TRAD_EN = {
     "Luz Bluetooth '%s' adicionada em Outros dispositivos.": "Bluetooth light '%s' added to Other devices.",
     "Buscar dispositivos": "Find devices", "Adicionar": "Add",
     "A Tuya nao mandou a chave desse dispositivo.": "Tuya did not send this device's key.",
+    "Na plataforma Tuya, em Devices, mude a permissao (Device Permission) desse aparelho de Read para Control e busque de novo.":
+        "On the Tuya platform, under Devices, change this device's Device Permission from Read to Control and search again.",
     "A Tuya nao informou o endereco Bluetooth (MAC) desse dispositivo.": "Tuya did not report this device's Bluetooth address (MAC).",
     "  luz Bluetooth '%s': %s": "  Bluetooth light '%s': %s",
     "Bluetooth indisponivel nesta versao (falta o modulo bleak)": "Bluetooth unavailable in this build (bleak module missing)",
@@ -2051,6 +2053,17 @@ class TuyaNuvem:
         for d in lista:
             item = {k: d.get(k) or "" for k in ("id", "name", "local_key", "uuid", "category",
                                                "product_id", "product_name")}
+            # desde 2023 a lista nem sempre traz a chave/uuid: pergunta o detalhe do aparelho
+            for rota in ("/v2.0/cloud/thing/%s", "/v1.1/iot-03/devices/%s", "/v1.0/devices/%s"):
+                if item["local_key"] and item["uuid"]:
+                    break
+                try:
+                    det = self._req(rota % d["id"], tok) or {}
+                except Exception:
+                    continue
+                for k in ("local_key", "uuid", "product_id", "category"):
+                    if not item.get(k) and det.get(k):
+                        item[k] = det[k]
             try:
                 fi = self._req("/v1.0/iot-03/devices/factory-infos", tok, {"device_ids": d["id"]}) or []
                 mac = (fi[0] or {}).get("mac", "") if fi else ""
@@ -2068,6 +2081,22 @@ class TuyaNuvem:
                 pass
             saida.append(item)
         return saida
+
+
+def uuid_anuncio_tuya(service_data, manufacturer_data):
+    """Le o uuid que a luz Tuya anuncia no Bluetooth (cifrado com o md5 do product_id)."""
+    import hashlib
+    try:
+        sd = (service_data or {}).get(TUYA_BLE_SERVICO)
+        md = (manufacturer_data or {}).get(TUYA_BLE_FABRICANTE)
+        if not sd or len(sd) < 2 or sd[0] != 0 or not md or len(md) <= 6:
+            return ""
+        chave = hashlib.md5(bytes(sd[1:])).digest()
+        bruto = bytes(md[6:])
+        bruto = bruto[:len(bruto) - len(bruto) % 16]
+        return _aes_cbc(chave, chave, bruto, False).decode("utf-8", "ignore").strip("\x00").strip()
+    except Exception:
+        return ""
 
 
 class TuyaBLEProtocolo:
@@ -2298,6 +2327,13 @@ class LuzBluetoothTuya:
             raise RuntimeError(T("Bluetooth indisponivel nesta versao (falta o modulo bleak)"))
         mac = self.item.get("mac", "")
         dev = await BleakScanner.find_device_by_address(mac, timeout=12.0) if mac else None
+        if dev is None and self.item.get("uuid"):
+            achados = await BleakScanner.discover(timeout=12.0, return_adv=True)
+            for d_, adv in achados.values():
+                if uuid_anuncio_tuya(adv.service_data, adv.manufacturer_data) == self.item["uuid"]:
+                    dev = d_
+                    self.item["mac"] = d_.address
+                    break
         if dev is None:
             raise RuntimeError(T("luz nao encontrada no Bluetooth (ligada? perto do PC? app do celular fechado?)"))
         self._proto = TuyaBLEProtocolo(self.item.get("local_key", ""), self.item.get("uuid", ""), self.item["id"])
@@ -2575,8 +2611,8 @@ class Nucleo:
     def adicionar_luz_ble(self, disp, nome=None):
         """disp: um item de TuyaNuvem.dispositivos()."""
         if not disp.get("local_key") or not disp.get("id"):
-            raise ValueError(T("A Tuya nao mandou a chave desse dispositivo."))
-        if not disp.get("mac"):
+            raise ValueError(T("A Tuya nao mandou a chave desse dispositivo.") + "\n\n" + T("Na plataforma Tuya, em Devices, mude a permissao (Device Permission) desse aparelho de Read para Control e busque de novo."))
+        if not disp.get("mac") and not disp.get("uuid"):
             raise ValueError(T("A Tuya nao informou o endereco Bluetooth (MAC) desse dispositivo."))
         nome = (nome or disp.get("name") or disp["id"]).strip()
         item = {"nome": nome, "id": disp["id"], "mac": disp["mac"], "uuid": disp.get("uuid", ""),
