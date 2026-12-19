@@ -18,13 +18,15 @@ Uso:
 """
 
 import json
+import math
 import os
 import re
+import struct
 import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.17.2"
+APP_VERSION = "2.18.0"
 
 
 # ---------------------------------------------------------------------------
@@ -375,6 +377,27 @@ TRAD_EN = {
     "Luz '%s' (%s) adicionada em Outros dispositivos.": "Light '%s' (%s) added to Other devices.",
     "Adicionar luz do Home Assistant...": "Add Home Assistant light...",
     "Velocidade do efeito": "Effect speed",
+    "Adicionar luz Bluetooth (Tuya)": "Add Bluetooth light (Tuya)",
+    "Adicionar luz Bluetooth (Tuya)...": "Add Bluetooth light (Tuya)...",
+    "Precisa de um projeto gratis em platform.tuya.com com o app Tuya/Smart Life vinculado.\nA chave da luz e buscada uma vez na nuvem; depois tudo funciona pelo Bluetooth do PC.\nFeche o app da luz no celular: ela aceita uma conexao Bluetooth por vez.":
+        "Needs a free project at platform.tuya.com with the Tuya/Smart Life app linked.\nThe light key is fetched once from the cloud; after that everything runs over the PC Bluetooth.\nClose the light app on the phone: it accepts one Bluetooth connection at a time.",
+    "Data center:": "Data center:", "us = Western America (Brasil)": "us = Western America (Brazil)",
+    "Buscando na nuvem Tuya...": "Searching the Tuya cloud...", "Erro: %s": "Error: %s",
+    "  (sem Bluetooth)": "  (no Bluetooth)",
+    "%d dispositivo(s). Escolha a luz e clique em Adicionar.": "%d device(s). Pick the light and click Add.",
+    "Nenhum dispositivo: o app Tuya esta vinculado ao projeto (Devices > Link App Account)?":
+        "No devices: is the Tuya app linked to the project (Devices > Link App Account)?",
+    "Luz Bluetooth '%s' adicionada em Outros dispositivos.": "Bluetooth light '%s' added to Other devices.",
+    "Buscar dispositivos": "Find devices", "Adicionar": "Add",
+    "A Tuya nao mandou a chave desse dispositivo.": "Tuya did not send this device's key.",
+    "A Tuya nao informou o endereco Bluetooth (MAC) desse dispositivo.": "Tuya did not report this device's Bluetooth address (MAC).",
+    "  luz Bluetooth '%s': %s": "  Bluetooth light '%s': %s",
+    "Bluetooth indisponivel nesta versao (falta o modulo bleak)": "Bluetooth unavailable in this build (bleak module missing)",
+    "luz nao encontrada no Bluetooth (ligada? perto do PC? app do celular fechado?)": "light not found over Bluetooth (on? near the PC? phone app closed?)",
+    "protocolo Tuya BLE %d ainda nao suportado": "Tuya BLE protocol %d not supported yet",
+    "Luz Bluetooth '%s' conectada.": "Bluetooth light '%s' connected.",
+    "a luz recusou o comando (codigo %d)": "the light rejected the command (code %d)",
+    "Luz Bluetooth": "Bluetooth light",
     "Ciclo sincronizado": "Synced color cycle",
     "Respira\u00e7\u00e3o": "Breathing", "Respira\u00e7\u00e3o colorida": "Color breathing", "Arco-\u00edris": "Rainbow",
     "Padr\u00e3o de cores": "Color preset", "Setup PC": "PC setup",
@@ -1925,6 +1948,415 @@ class LuzHomeAssistant:
         return 1
 
 
+# ---------------------------------------------------------------------------
+# Outros dispositivos: luz Tuya Bluetooth (ex.: bastao Luxceo P200), direto pelo Bluetooth do PC.
+# Protocolo Tuya BLE v3 (o mesmo da integracao comunitaria "Tuya BLE" do HA): pacotes
+# cifrados em AES-128-CBC com chaves derivadas da local_key, que vem UMA vez da nuvem Tuya
+# (projeto gratis em platform.tuya.com, com Access ID / Access Secret).
+# ---------------------------------------------------------------------------
+TUYA_REGIOES = {"us": "https://openapi.tuyaus.com", "eu": "https://openapi.tuyaeu.com",
+                "cn": "https://openapi.tuyacn.com", "in": "https://openapi.tuyain.com"}
+TUYA_BLE_NOTIFY = "00002b10-0000-1000-8000-00805f9b34fb"
+TUYA_BLE_WRITE = "00002b11-0000-1000-8000-00805f9b34fb"
+TUYA_BLE_SERVICO = "0000a201-0000-1000-8000-00805f9b34fb"
+TUYA_BLE_FABRICANTE = 0x07D0
+(TB_INFO, TB_PAREAR, TB_DPS, TB_STATUS) = (0x0000, 0x0001, 0x0002, 0x0003)
+(TB_RX_DP, TB_RX_TIME_DP, TB_RX_SIGN_DP, TB_RX_SIGN_TIME_DP) = (0x8001, 0x8003, 0x8004, 0x8005)
+(TB_HORA1, TB_HORA2) = (0x8011, 0x8012)
+(DP_RAW, DP_BOOL, DP_VALOR, DP_TEXTO, DP_ENUM) = (0, 1, 2, 3, 4)
+# lampada Tuya ("dj"): DPs padrao quando a nuvem nao informa
+TUYA_DPS_LUZ_PADRAO = {"switch_led": {"id": 20, "tipo": "Boolean"}, "work_mode": {"id": 21, "tipo": "Enum"},
+                       "bright_value_v2": {"id": 22, "tipo": "Integer"},
+                       "colour_data_v2": {"id": 24, "tipo": "Json"}}
+
+
+def _aes_cbc(chave, iv, dados, cifrar):
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    c = Cipher(algorithms.AES(bytes(chave)), modes.CBC(bytes(iv)))
+    op = c.encryptor() if cifrar else c.decryptor()
+    return op.update(bytes(dados)) + op.finalize()
+
+
+def _crc16_tuya(dados):
+    crc = 0xFFFF
+    for b in dados:
+        crc ^= b & 0xFF
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
+    return crc
+
+
+def _varint(v):
+    out = bytearray()
+    while True:
+        b = v & 0x7F
+        v >>= 7
+        out.append(b | (0x80 if v else 0))
+        if not v:
+            return bytes(out)
+
+
+def _ler_varint(dados, pos):
+    v, n = 0, 0
+    while n < 5:
+        b = dados[pos + n]
+        v |= (b & 0x7F) << (7 * n)
+        n += 1
+        if not b & 0x80:
+            return v, pos + n
+    raise ValueError("varint invalido")
+
+
+class TuyaNuvem:
+    """So para buscar, uma vez, a chave local e o MAC das luzes vinculadas ao projeto."""
+
+    def __init__(self, regiao, access_id, access_secret):
+        self.base = TUYA_REGIOES.get(regiao, TUYA_REGIOES["us"])
+        self.id = (access_id or "").strip()
+        self.segredo = (access_secret or "").strip()
+
+    def _req(self, caminho, token="", params=None):
+        import hashlib
+        import hmac
+        import urllib.request
+        if params:
+            caminho += "?" + "&".join("%s=%s" % (k, params[k]) for k in sorted(params))
+        t = str(int(time.time() * 1000))
+        assinar = "\n".join(["GET", hashlib.sha256(b"").hexdigest(), "", caminho])
+        sign = hmac.new(self.segredo.encode(), (self.id + token + t + assinar).encode(),
+                        hashlib.sha256).hexdigest().upper()
+        cab = {"client_id": self.id, "sign": sign, "t": t, "sign_method": "HMAC-SHA256"}
+        if token:
+            cab["access_token"] = token
+        req = urllib.request.Request(self.base + caminho, headers=cab, method="GET")
+        with urllib.request.urlopen(req, timeout=20) as r:
+            resp = json.loads(r.read().decode("utf-8"))
+        if not resp.get("success"):
+            raise RuntimeError("Tuya: %s (%s)" % (resp.get("msg"), resp.get("code")))
+        return resp.get("result")
+
+    def dispositivos(self):
+        tok = self._req("/v1.0/token", params={"grant_type": 1})["access_token"]
+        lista, ultimo = [], ""
+        for _ in range(20):
+            p = {"size": 100}
+            if ultimo:
+                p["last_row_key"] = ultimo
+            r = self._req("/v1.0/iot-01/associated-users/devices", tok, p) or {}
+            lista += r.get("devices") or []
+            ultimo = r.get("last_row_key") or ""
+            if not r.get("has_more") or not ultimo:
+                break
+        saida = []
+        for d in lista:
+            item = {k: d.get(k) or "" for k in ("id", "name", "local_key", "uuid", "category",
+                                               "product_id", "product_name")}
+            try:
+                fi = self._req("/v1.0/iot-03/devices/factory-infos", tok, {"device_ids": d["id"]}) or []
+                mac = (fi[0] or {}).get("mac", "") if fi else ""
+            except Exception:
+                mac = ""
+            mac = mac.replace(":", "").upper()
+            item["mac"] = ":".join(mac[i:i + 2] for i in range(0, 12, 2)) if len(mac) == 12 else ""
+            item["dps"] = {}
+            try:
+                props = self._req("/v2.0/cloud/thing/%s/shadow/properties" % d["id"], tok) or {}
+                for p in props.get("properties") or []:
+                    if "dp_id" in p and "code" in p:
+                        item["dps"][p["code"]] = {"id": int(p["dp_id"]), "tipo": p.get("type", "")}
+            except Exception:
+                pass
+            saida.append(item)
+        return saida
+
+
+class TuyaBLEProtocolo:
+    """Monta e le os pacotes Tuya BLE (sem Bluetooth aqui: da para testar sozinho)."""
+
+    def __init__(self, local_key, uuid, device_id):
+        import hashlib
+        self.lk = (local_key or "")[:6].encode()
+        self.uuid, self.device_id = uuid or "", device_id or ""
+        self.chave_login = hashlib.md5(self.lk).digest()
+        self.chave_sessao = None
+        self.versao = 2
+        self.seq = 1
+        self._limpar()
+
+    def _limpar(self):
+        self._buf, self._prox, self._total = None, 0, 0
+
+    def pacotes(self, codigo, dados=b"", resp_a=0):
+        import os as _os
+        seq = self.seq
+        self.seq += 1
+        if codigo == TB_INFO:
+            chave, flag = self.chave_login, b"\x04"
+        else:
+            chave, flag = self.chave_sessao, b"\x05"
+        bruto = bytearray(struct.pack(">IIHH", seq, resp_a, codigo, len(dados))) + bytes(dados)
+        bruto += struct.pack(">H", _crc16_tuya(bruto))
+        while len(bruto) % 16:
+            bruto += b"\x00"
+        iv = _os.urandom(16)
+        cifrado = flag + iv + _aes_cbc(chave, iv, bruto, True)
+        saida, n, pos = [], 0, 0
+        while pos < len(cifrado):
+            p = bytearray(_varint(n))
+            if n == 0:
+                p += _varint(len(cifrado)) + bytes([self.versao << 4])
+            parte = cifrado[pos:pos + 20 - len(p)]
+            p += parte
+            saida.append(bytes(p))
+            pos += len(parte)
+            n += 1
+        return seq, saida
+
+    def receber(self, pacote):
+        """Junta as notificacoes; devolve (seq, resp_a, codigo, dados) quando a mensagem fecha."""
+        n, pos = _ler_varint(pacote, 0)
+        if n == 0:
+            self._buf = bytearray()
+            self._total, pos = _ler_varint(pacote, pos)
+            pos += 1
+            self._prox = 0
+        if self._buf is None or n != self._prox:
+            self._limpar()
+            return None
+        self._buf += pacote[pos:]
+        self._prox += 1
+        if len(self._buf) < self._total:
+            return None
+        buf = bytes(self._buf[:self._total])
+        self._limpar()
+        chave = {4: self.chave_login, 5: self.chave_sessao}.get(buf[0])
+        if chave is None:
+            return None
+        bruto = _aes_cbc(chave, buf[1:17], buf[17:], False)
+        seq, resp_a, codigo, tam = struct.unpack(">IIHH", bruto[:12])
+        dados = bruto[12:12 + tam]
+        if len(bruto) >= 14 + tam and _crc16_tuya(bruto[:12 + tam]) != struct.unpack(">H", bruto[12 + tam:14 + tam])[0]:
+            raise ValueError("CRC invalido")
+        if codigo == TB_INFO and len(dados) >= 12:
+            import hashlib
+            self.versao = dados[2]
+            self.chave_sessao = hashlib.md5(self.lk + bytes(dados[6:12])).digest()
+        return seq, resp_a, codigo, dados
+
+    def pedido_pareamento(self):
+        d = self.uuid.encode() + self.lk + self.device_id.encode()
+        return d + b"\x00" * max(0, 44 - len(d))
+
+    @staticmethod
+    def dps(lista):
+        """lista de (id, tipo, valor) -> carga do comando TB_DPS (protocolo 3)."""
+        out = bytearray()
+        for dp_id, tipo, valor in lista:
+            if tipo == DP_BOOL:
+                v = bytes([1 if valor else 0])
+            elif tipo == DP_VALOR:
+                v = struct.pack(">i", int(valor))
+            elif tipo == DP_ENUM:
+                v = bytes([int(valor) & 0xFF])
+            elif tipo == DP_TEXTO:
+                v = str(valor).encode()
+            else:
+                v = bytes(valor)
+            out += struct.pack(">BBB", dp_id, tipo, len(v)) + v
+        return bytes(out)
+
+    @staticmethod
+    def resposta_hora(codigo):
+        tz = -int(time.timezone / 36)
+        if codigo == TB_HORA1:
+            return str(int(time.time() * 1000)).encode() + struct.pack(">h", tz)
+        lt = time.localtime()
+        return struct.pack(">BBBBBBBh", lt.tm_year % 100, lt.tm_mon, lt.tm_mday, lt.tm_hour, lt.tm_min,
+                           lt.tm_sec, lt.tm_wday, tz)
+
+
+def dps_cor_tuya(dps, r, g, b, brilho_pct, ligado=True):
+    """Converte cor + brilho nos DPs de lampada Tuya ('dj'): liga, modo cor e colour_data."""
+    d = dict(TUYA_DPS_LUZ_PADRAO)
+    d.update(dps or {})
+    sw = d.get("switch_led") or d.get("led_switch") or {"id": 20}
+    if not ligado:
+        return [(sw["id"], DP_BOOL, False)]
+    h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+    v = max(0.01, v * max(1, min(100, brilho_pct)) / 100.0)
+    out = [(sw["id"], DP_BOOL, True)]
+    if "work_mode" in d:
+        out.append((d["work_mode"]["id"], DP_ENUM, 1))          # 0 white, 1 colour
+    if "colour_data_v2" in d:
+        texto = "%04x%04x%04x" % (int(round(h * 360)) % 360, int(round(s * 1000)), int(round(v * 1000)))
+        out.append((d["colour_data_v2"]["id"], DP_TEXTO, texto))
+    elif "colour_data" in d:
+        rr, gg, bb = [int(round(x * 255)) for x in colorsys.hsv_to_rgb(h, s, v)]
+        texto = "%02x%02x%02x%04x%02x%02x" % (rr, gg, bb, int(round(h * 360)) % 360,
+                                              int(round(s * 255)), int(round(v * 255)))
+        out.append((d["colour_data"]["id"], DP_TEXTO, texto))
+    return out
+
+
+class LuzBluetoothTuya:
+    """Luz Tuya BLE ligada pelo Bluetooth do PC (precisa de 'bleak' no Windows)."""
+
+    def __init__(self, item, nucleo):
+        self.n = nucleo
+        self.item = dict(item)
+        self.info = {"tipo": "ble", "chave": "ble:" + item["id"], "entidade": item.get("mac", ""),
+                     "modelo": (item.get("nome") or item.get("id")).strip()}
+        self._alvo = None
+        self._ger = 0
+        self._loop = None
+        self._fio = None
+        self._cli = None
+        self._proto = None
+        self._esperas = {}
+
+    # ---- mundo de fora (threads normais) ----
+    def aplicar(self, cfg):
+        """Nao bloqueia: guarda o ultimo pedido e o fio do Bluetooth aplica (e anima)."""
+        self._alvo = dict(cfg)
+        self._ger += 1
+        self._garantir_fio()
+        self._loop.call_soon_threadsafe(lambda: None)
+        return 1
+
+    def _garantir_fio(self):
+        if self._fio and self._fio.is_alive():
+            return
+        import asyncio
+        self._loop = asyncio.new_event_loop()
+        self._fio = threading.Thread(target=self._rodar, daemon=True)
+        self._fio.start()
+
+    def _log(self, msg):
+        try:
+            self.n.log(msg)
+        except Exception:
+            pass
+
+    # ---- fio do Bluetooth ----
+    def _rodar(self):
+        import asyncio
+        asyncio.set_event_loop(self._loop)
+        self._loop.run_until_complete(self._laco())
+
+    async def _laco(self):
+        import asyncio
+        visto, t0, fase = -1, time.time(), 0.0
+        falhas = 0
+        while True:
+            alvo, ger = self._alvo, self._ger
+            if alvo is None:
+                await asyncio.sleep(0.2)
+                continue
+            modo = alvo.get("modo", "Cor fixa") if alvo.get("ligado", True) else "Desligado"
+            animado = modo in ("Respiracao (cor escolhida)", "Ciclo de cores")
+            if ger == visto and not animado:
+                await asyncio.sleep(0.1)
+                continue
+            if ger != visto:
+                t0 = time.time()
+            try:
+                await self._conectar()
+                falhas = 0
+            except Exception as e:
+                falhas += 1
+                if falhas in (1, 5) or falhas % 30 == 0:
+                    self._log(T("  luz Bluetooth '%s': %s") % (self.info["modelo"], e))
+                await asyncio.sleep(min(30, 2 * falhas))
+                continue
+            r, g, b = _cor_rgb(alvo.get("cor", "#ffffff"))
+            brilho = int(alvo.get("brilho", 100))
+            per = PERIODO_VELOC.get(int(alvo.get("velocidade", 1)), 2500) / 1000.0
+            fase = ((time.time() - t0) / per) % 1.0
+            if modo == "Respiracao (cor escolhida)":
+                brilho = max(5, int(brilho * (0.55 + 0.45 * math.cos(2 * math.pi * fase))))
+            elif modo == "Ciclo de cores":
+                r, g, b = [int(round(x * 255)) for x in colorsys.hsv_to_rgb(fase, 1.0, 1.0)]
+            dps = dps_cor_tuya(self.item.get("dps"), r, g, b, brilho, modo != "Desligado")
+            try:
+                await self._enviar(TB_DPS, TuyaBLEProtocolo.dps(dps), esperar=not animado)
+                visto = ger
+            except Exception as e:
+                self._log(T("  luz Bluetooth '%s': %s") % (self.info["modelo"], e))
+                await self._desconectar()
+                await asyncio.sleep(2)
+                continue
+            await asyncio.sleep(0.15 if animado else 0.05)
+
+    async def _conectar(self):
+        import asyncio
+        if self._cli is not None and self._cli.is_connected and self._proto and self._proto.chave_sessao:
+            return
+        await self._desconectar()
+        try:
+            from bleak import BleakClient, BleakScanner
+        except ImportError:
+            raise RuntimeError(T("Bluetooth indisponivel nesta versao (falta o modulo bleak)"))
+        mac = self.item.get("mac", "")
+        dev = await BleakScanner.find_device_by_address(mac, timeout=12.0) if mac else None
+        if dev is None:
+            raise RuntimeError(T("luz nao encontrada no Bluetooth (ligada? perto do PC? app do celular fechado?)"))
+        self._proto = TuyaBLEProtocolo(self.item.get("local_key", ""), self.item.get("uuid", ""), self.item["id"])
+        self._cli = BleakClient(dev)
+        await self._cli.connect(timeout=15.0)
+        await self._cli.start_notify(TUYA_BLE_NOTIFY, self._notificacao)
+        await self._enviar(TB_INFO, b"", esperar=True)
+        if self._proto.versao != 3:
+            raise RuntimeError(T("protocolo Tuya BLE %d ainda nao suportado") % self._proto.versao)
+        await self._enviar(TB_PAREAR, self._proto.pedido_pareamento(), esperar=True, aceitar=(0, 2))
+        self._log(T("Luz Bluetooth '%s' conectada.") % self.info["modelo"])
+
+    async def _desconectar(self):
+        cli, self._cli = self._cli, None
+        if cli is not None:
+            try:
+                await cli.disconnect()
+            except Exception:
+                pass
+
+    async def _enviar(self, codigo, dados, esperar=True, aceitar=(0,), resp_a=0):
+        import asyncio
+        seq, pacotes = self._proto.pacotes(codigo, dados, resp_a)
+        fut = None
+        if esperar:
+            fut = self._loop.create_future()
+            self._esperas[seq] = (fut, aceitar)
+        for p in pacotes:
+            await self._cli.write_gatt_char(TUYA_BLE_WRITE, p, response=False)
+        if fut is not None:
+            try:
+                await asyncio.wait_for(fut, 8.0)
+            finally:
+                self._esperas.pop(seq, None)
+
+    def _notificacao(self, _car, dados):
+        try:
+            msg = self._proto.receber(bytes(dados))
+        except Exception:
+            return
+        if not msg:
+            return
+        seq, resp_a, codigo, carga = msg
+        if codigo in (TB_HORA1, TB_HORA2):
+            self._loop.create_task(self._enviar(codigo, TuyaBLEProtocolo.resposta_hora(codigo), False, resp_a=seq))
+        elif codigo in (TB_RX_DP, TB_RX_TIME_DP):
+            self._loop.create_task(self._enviar(codigo, b"", False, resp_a=seq))
+        elif codigo in (TB_RX_SIGN_DP, TB_RX_SIGN_TIME_DP) and len(carga) >= 3:
+            self._loop.create_task(self._enviar(codigo, carga[:2] + bytes([carga[2], 0]), False, resp_a=seq))
+        espera = self._esperas.get(resp_a)
+        if espera and not espera[0].done():
+            fut, aceitar = espera
+            res = carga[0] if codigo in (TB_PAREAR, TB_STATUS, TB_DPS) and carga else 0
+            if res in aceitar:
+                fut.set_result(res)
+            else:
+                fut.set_exception(RuntimeError(T("a luz recusou o comando (codigo %d)") % res))
+
+
 def mouse_seguindo_teclado(cfg_t, cores=None):
     """Traduz a configuracao do teclado para o mouse (efeito, cor, brilho, velocidade)."""
     bmax = max(1, int(cfg_t.get("brilho_max", BRILHO_MAX) or BRILHO_MAX))
@@ -2096,7 +2528,7 @@ class Nucleo:
             m = antigos.get(i["chave"]) or MouseLogitech(i)
             m.info = i
             mouses.append(m)
-        self.mouses = mouses + self._luzes_ha_objetos(antigos)
+        self.mouses = mouses + self._luzes_ha_objetos(antigos) + self._luzes_ble_objetos(antigos)
         return list(self.teclados)
 
     # ---- luzes controladas pelo Home Assistant (ex.: fans do PC) ----
@@ -2118,7 +2550,64 @@ class Nucleo:
 
     def _reagrupar_luzes_ha(self):
         antigos = {m.info["chave"]: m for m in self.mouses}
-        self.mouses = [m for m in self.mouses if m.info.get("tipo") != "ha"] + self._luzes_ha_objetos(antigos)
+        self.mouses = ([m for m in self.mouses if m.info.get("tipo") not in ("ha", "ble")]
+                       + self._luzes_ha_objetos(antigos) + self._luzes_ble_objetos(antigos))
+
+    # ---- luzes Tuya Bluetooth (direto pelo Bluetooth do PC) ----
+    def luzes_ble(self):
+        with self.trava:
+            itens = [dict(x) for x in (self.salvos.get("_luzes_ble") or []) if isinstance(x, dict) and x.get("id")]
+        for x in itens:
+            x["local_key"] = ler_senha(x.get("local_key", ""))
+        return itens
+
+    def _luzes_ble_objetos(self, antigos=None):
+        antigos = antigos or {}
+        objs = []
+        for item in self.luzes_ble():
+            o = antigos.get("ble:" + item["id"])
+            if o is None or getattr(o, "info", {}).get("tipo") != "ble":
+                o = LuzBluetoothTuya(item, self)
+            o.info["modelo"] = (item.get("nome") or item["id"]).strip()
+            objs.append(o)
+        return objs
+
+    def adicionar_luz_ble(self, disp, nome=None):
+        """disp: um item de TuyaNuvem.dispositivos()."""
+        if not disp.get("local_key") or not disp.get("id"):
+            raise ValueError(T("A Tuya nao mandou a chave desse dispositivo."))
+        if not disp.get("mac"):
+            raise ValueError(T("A Tuya nao informou o endereco Bluetooth (MAC) desse dispositivo."))
+        nome = (nome or disp.get("name") or disp["id"]).strip()
+        item = {"nome": nome, "id": disp["id"], "mac": disp["mac"], "uuid": disp.get("uuid", ""),
+                "local_key": proteger_senha(disp["local_key"]), "dps": disp.get("dps") or {},
+                "categoria": disp.get("category", ""), "produto": disp.get("product_name", "")}
+        chave = "ble:" + disp["id"]
+        with self.trava:
+            lista = [x for x in (self.salvos.get("_luzes_ble") or []) if x.get("id") != disp["id"]]
+            lista.append(item)
+            self.salvos["_luzes_ble"] = lista
+            per = dict(self.salvos.get("_perifericos") or {})
+            atual = dict(per.get(chave) or MOUSE_PADRAO)
+            atual["nome"] = nome
+            per[chave] = atual
+            self.salvos["_perifericos"] = per
+            salvar_config(self.salvos)
+        self._reagrupar_luzes_ha()
+        self._avisar_periferico(chave, "adicionado")
+        return self.mouse(chave)
+
+    def remover_luz_ble(self, dev_id):
+        with self.trava:
+            self.salvos["_luzes_ble"] = [x for x in (self.salvos.get("_luzes_ble") or []) if x.get("id") != dev_id]
+            per = dict(self.salvos.get("_perifericos") or {})
+            per.pop("ble:" + dev_id, None)
+            self.salvos["_perifericos"] = per
+            salvar_config(self.salvos)
+        antes = self.mouse("ble:" + dev_id)
+        self._reagrupar_luzes_ha()
+        self._avisar_periferico("ble:" + dev_id, "removido")
+        return antes is not None
 
     def adicionar_luz_ha(self, nome, entidade):
         entidade = (entidade or "").strip().lower()
@@ -2237,7 +2726,7 @@ class Nucleo:
                 try:
                     self.aplicar_mouse(m, cfg, origem=origem)
                 except Exception as e:
-                    if m.info.get("tipo") != "ha":      # luz do HA sem MQTT: so fica parada, sem encher o log
+                    if m.info.get("tipo") not in ("ha", "ble"):   # essas avisam sozinhas, sem encher o log
                         self.log(T("  mouse '%s': %s") % (cfg.get("nome"), e))
         if agora:
             trabalho()
@@ -3380,10 +3869,15 @@ class Ponte:
         for m in self.n.mouses:
             mid = id_teclado(m.info["chave"])
             cfg = self.n.config_mouse(m)
-            luz_ha = m.info.get("tipo") == "ha"
+            luz_ha = m.info.get("tipo") in ("ha", "ble")
+            if m.info.get("tipo") == "ble":
+                fab, mod = "Tuya (Bluetooth)", m.item.get("produto") or T("Luz Bluetooth")
+            elif luz_ha:
+                fab, mod = "RedragonDuo", T("Luz do Home Assistant (%s)") % m.info["entidade"]
+            else:
+                fab, mod = "Logitech", m.info["modelo"]
             disp = {"identifiers": ["redragonduo_mouse_%s" % mid], "name": cfg.get("nome") or m.info["modelo"],
-                    "manufacturer": "RedragonDuo" if luz_ha else "Logitech",
-                    "model": (T("Luz do Home Assistant (%s)") % m.info["entidade"]) if luz_ha else m.info["modelo"],
+                    "manufacturer": fab, "model": mod,
                     "sw_version": "%s %s" % (APP_NAME, APP_VERSION)}
             luz = {"name": None, "unique_id": "redragonduo_mouse_%s_luz" % mid, "schema": "json",
                    "command_topic": self.t_mouse(mid, "set"), "state_topic": self.t_mouse(mid, "state"),
@@ -4401,7 +4895,7 @@ def gui(iniciar_oculto=False):
             self.var_brilho = tk.IntVar(value=cfg["brilho"])
             self.var_veloc = tk.IntVar(value=cfg["velocidade"])
             self.var_seguir = tk.BooleanVar(value=cfg["seguir"])
-            luz_ha = m.info.get("tipo") == "ha"
+            luz_ha = m.info.get("tipo") in ("ha", "ble")
             ttk.Label(f, text=("\U0001f4a1 %s" if luz_ha else "\U0001f5b1 %s") % m.info["modelo"],
                       style="Titulo.TLabel", width=18).pack(side="left")
             ttk.Checkbutton(f, text=T("Ligado"), variable=self.var_ligado).pack(side="left", padx=(4, 8))
@@ -4425,7 +4919,10 @@ def gui(iniciar_oculto=False):
         def remover(self):
             if messagebox.askyesno(APP_NAME, T("Remover a luz '%s' do app (e do Home Assistant)?")
                                    % self.m.info["modelo"], parent=root):
-                nucleo.remover_luz_ha(self.m.info["entidade"])
+                if self.m.info.get("tipo") == "ble":
+                    nucleo.remover_luz_ble(self.m.item["id"])
+                else:
+                    nucleo.remover_luz_ha(self.m.info["entidade"])
                 _escrever_log(T("Luz '%s' removida.") % self.m.info["modelo"])
                 montar_mouses()
 
@@ -4496,12 +4993,86 @@ def gui(iniciar_oculto=False):
         outros.pack(side="bottom", fill="x", padx=10, pady=(0, 6), before=rodape)
         for m in nucleo.mouses:
             paineis_mouse.append(PainelMouse(outros, m))
-        logi = [m for m in nucleo.mouses if m.info.get("tipo") != "ha"]
+        logi = [m for m in nucleo.mouses if m.info.get("tipo") not in ("ha", "ble")]
         if logi:
             _escrever_log(T("%d mouse(s) Logitech encontrado(s).") % len(logi))
         nucleo.mouses_seguir(origem="inicio")
         if nucleo.ciclo_ativo():
             nucleo.ciclo_iniciar()
+
+    def adicionar_luz_ble():
+        w = tk.Toplevel(root)
+        w.title(T("Adicionar luz Bluetooth (Tuya)"))
+        w.transient(root)
+        nuvem = dict(nucleo.salvos.get("_tuya_nuvem") or {})
+        fr = ttk.Frame(w, padding=12)
+        fr.pack(fill="both", expand=True)
+        ttk.Label(fr, text=T("Precisa de um projeto gratis em platform.tuya.com com o app Tuya/Smart Life vinculado.\n"
+                           "A chave da luz e buscada uma vez na nuvem; depois tudo funciona pelo Bluetooth do PC.\n"
+                           "Feche o app da luz no celular: ela aceita uma conexao Bluetooth por vez."),
+                  style="Dica.TLabel").grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
+        v_reg = tk.StringVar(value=nuvem.get("regiao", "us"))
+        v_id = tk.StringVar(value=nuvem.get("access_id", ""))
+        v_seg = tk.StringVar(value=ler_senha(nuvem.get("access_secret", "")))
+        ttk.Label(fr, text=T("Data center:")).grid(row=1, column=0, sticky="w")
+        ttk.Combobox(fr, textvariable=v_reg, values=list(TUYA_REGIOES), state="readonly", width=6).grid(
+            row=1, column=1, sticky="w", padx=6)
+        ttk.Label(fr, text=T("us = Western America (Brasil)")).grid(row=1, column=2, sticky="w")
+        ttk.Label(fr, text="Access ID:").grid(row=2, column=0, sticky="w", pady=2)
+        ttk.Entry(fr, textvariable=v_id, width=40).grid(row=2, column=1, columnspan=2, sticky="we", padx=6)
+        ttk.Label(fr, text="Access Secret:").grid(row=3, column=0, sticky="w", pady=2)
+        ttk.Entry(fr, textvariable=v_seg, width=40, show="*").grid(row=3, column=1, columnspan=2, sticky="we", padx=6)
+        lista = tk.Listbox(fr, height=6, width=60)
+        lista.grid(row=5, column=0, columnspan=3, sticky="we", pady=(8, 4))
+        v_msg = tk.StringVar(value="")
+        ttk.Label(fr, textvariable=v_msg).grid(row=6, column=0, columnspan=3, sticky="w")
+        achados = []
+
+        def buscar():
+            v_msg.set(T("Buscando na nuvem Tuya..."))
+            reg, aid, seg = v_reg.get(), v_id.get().strip(), v_seg.get().strip()
+
+            def trabalho():
+                try:
+                    disp = TuyaNuvem(reg, aid, seg).dispositivos()
+                    erro = None
+                except Exception as e:
+                    disp, erro = [], e
+                root.after(0, lambda: mostrar(disp, erro, reg, aid, seg))
+            threading.Thread(target=trabalho, daemon=True).start()
+
+        def mostrar(disp, erro, reg, aid, seg):
+            if erro:
+                v_msg.set(T("Erro: %s") % erro)
+                return
+            with nucleo.trava:
+                nucleo.salvos["_tuya_nuvem"] = {"regiao": reg, "access_id": aid, "access_secret": proteger_senha(seg)}
+                salvar_config(nucleo.salvos)
+            achados[:] = disp
+            lista.delete(0, "end")
+            for d in disp:
+                lista.insert("end", "%s  [%s]%s" % (d["name"] or d["id"], d.get("category") or "?",
+                                                   "" if d.get("mac") else T("  (sem Bluetooth)")))
+            v_msg.set(T("%d dispositivo(s). Escolha a luz e clique em Adicionar.") % len(disp) if disp
+                      else T("Nenhum dispositivo: o app Tuya esta vinculado ao projeto (Devices > Link App Account)?"))
+
+        def adicionar():
+            sel = lista.curselection()
+            if not sel:
+                return
+            try:
+                m = nucleo.adicionar_luz_ble(achados[sel[0]])
+            except ValueError as e:
+                messagebox.showerror(APP_NAME, str(e), parent=w)
+                return
+            _escrever_log(T("Luz Bluetooth '%s' adicionada em Outros dispositivos.") % m.info["modelo"])
+            w.destroy()
+            montar_mouses()
+
+        bts = ttk.Frame(fr)
+        bts.grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ttk.Button(bts, text=T("Buscar dispositivos"), command=buscar).pack(side="left")
+        ttk.Button(fr, text=T("Adicionar"), command=adicionar).grid(row=7, column=2, sticky="e", pady=(8, 0))
 
     def adicionar_luz_ha():
         from tkinter import simpledialog
@@ -6363,6 +6934,7 @@ def gui(iniciar_oculto=False):
     m_fer.add_command(label=T("Cores por tecla..."), command=lambda: janela_teclas())
     m_fer.add_command(label=T("Teclas e macros..."), command=lambda: janela_teclas_macros())
     m_fer.add_command(label=T("Adicionar luz do Home Assistant..."), command=lambda: adicionar_luz_ha())
+    m_fer.add_command(label=T("Adicionar luz Bluetooth (Tuya)..."), command=lambda: adicionar_luz_ble())
     m_fer.add_command(label=T("Diagnóstico de dispositivos USB"), command=lambda: fazer_diagnostico())
     m_fer.add_separator()
     m_fer.add_command(label=T("Abrir pasta de configuração"),
