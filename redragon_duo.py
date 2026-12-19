@@ -24,7 +24,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.17.1"
+APP_VERSION = "2.17.2"
 
 
 # ---------------------------------------------------------------------------
@@ -2189,10 +2189,11 @@ class Nucleo:
         self._avisar_periferico(m.info["chave"], origem)
         return n
 
-    def mouses_seguir(self, origem="teclado", chave=None):
+    def mouses_seguir(self, origem="teclado", chave=None, agora=False, cfgs=None):
         """Os mouses com 'seguir os teclados' ligado copiam o teclado que acabou de mudar
-        (ou o da esquerda), em segundo plano. Varias mudancas seguidas viram uma so."""
-        if self.ciclo_ativo():
+        (ou o da esquerda), em segundo plano. Varias mudancas seguidas viram uma so.
+        agora=True faz na hora (desligamento); cfgs troca a config dos teclados (perfil bloqueado)."""
+        if self.ciclo_ativo() and not agora:
             return                               # o ciclo sincronizado e quem manda nas cores agora
         todos = list(getattr(self, "mouses", []))
         alvo = [m for m in todos if self.config_mouse(m).get("seguir")]
@@ -2203,11 +2204,15 @@ class Nucleo:
         self._seguir_ger = getattr(self, "_seguir_ger", 0) + 1
         minha = self._seguir_ger
 
+        def cfg_de(t):
+            return (cfgs or {}).get(t["chave"]) or self.config(t)
+
         def trabalho():
-            time.sleep(0.2)
-            if minha != self._seguir_ger:
-                return                       # chegou mudanca mais nova: ela aplica
-            cfg_t = self.config(fonte)
+            if not agora:
+                time.sleep(0.2)
+                if minha != self._seguir_ger:
+                    return                   # chegou mudanca mais nova: ela aplica
+            cfg_t = cfg_de(fonte)
             cores = self.cores_teclas(fonte, int(cfg_t.get("profile", 1)))
             degrade = []
             if cfg_t.get("modo") == "Cores por tecla" and cfg_t.get("ligado", True):
@@ -2215,7 +2220,7 @@ class Nucleo:
                 try:
                     mesa = []
                     for t in tecs:
-                        ct = self.config(t)
+                        ct = cfg_de(t)
                         if ct.get("modo") == "Cores por tecla":
                             mesa.append((layout_do(t, ct), self.cores_teclas(t, int(ct.get("profile", 1)))))
                     degrade = continuar_degrade(mesa, len(todos))
@@ -2234,7 +2239,36 @@ class Nucleo:
                 except Exception as e:
                     if m.info.get("tipo") != "ha":      # luz do HA sem MQTT: so fica parada, sem encher o log
                         self.log(T("  mouse '%s': %s") % (cfg.get("nome"), e))
-        threading.Thread(target=trabalho, daemon=True).start()
+        if agora:
+            trabalho()
+        else:
+            threading.Thread(target=trabalho, daemon=True).start()
+
+    def perifericos_no_desligar(self, perfil, espera_trava=2.0):
+        """Windows desligando: mouse e luz do PC copiam, NA HORA, o que o perfil bloqueado mostra
+        nos teclados (o perfil ja foi trocado por ativar_perfil_rapido)."""
+        self.desligando = True                   # o ciclo sincronizado para de mexer
+        perfil = int(perfil)
+        with self.trava_mouse:
+            pass                                 # espera um passo do ciclo que ja estava no meio
+        cfgs = {}
+        pegou = self.trava.acquire(timeout=espera_trava)
+        try:
+            for t in [x for x in self.teclados if x["tipo"] == "sonix"]:
+                cfg = dict(self.config(t))
+                cfg["profile"] = perfil
+                try:
+                    r = ler_config_perfil(t["path"], perfil)
+                    if r:
+                        cfg = decodificar_config(r, cfg)
+                except Exception:
+                    pass
+                cfgs[t["chave"]] = cfg
+        finally:
+            if pegou:
+                self.trava.release()
+        self.mouses_seguir(origem="desligar", agora=True, cfgs=cfgs)
+        return len([m for m in self.mouses if self.config_mouse(m).get("seguir")])
 
     # ---- ciclo sincronizado (o app troca a cor de todos juntos) ----
     def ciclo_config(self):
@@ -2292,6 +2326,8 @@ class Nucleo:
 
     def ciclo_passo(self, bloqueado=None):
         """Uma troca de cor: teclados da esquerda para a direita, depois mouse e luz do PC."""
+        if getattr(self, "desligando", False):
+            return []
         if bloqueado is None:
             bloqueado = pc_bloqueado()
         if bloqueado:
@@ -2301,6 +2337,8 @@ class Nucleo:
         self._ciclo_h = (h + c["avanco"] / 360.0) % 1.0
         aplicados = []
         for i, t in enumerate(self.teclados_na_mesa()):
+            if getattr(self, "desligando", False):
+                break
             cor = _cor_hsv(h - i * c["defasagem"] / 360.0, 1.0, 1.0)
             cfg = dict(self.config(t))
             cfg.update(modo=c["efeito_teclado"], cor=cor, arcoiris=False, ligado=True)
@@ -2311,6 +2349,8 @@ class Nucleo:
                 self.log(T("  ciclo sincronizado: %s") % e)
         base = len(aplicados)
         for j, m in enumerate(list(getattr(self, "mouses", []))):
+            if getattr(self, "desligando", False):
+                break
             cor = _cor_hsv(h - (base + j) * c["defasagem"] / 360.0, 1.0, 1.0)
             cfg = dict(self.config_mouse(m))
             cfg.update(modo="Cor fixa", cor=cor, ligado=True)
@@ -3264,7 +3304,12 @@ class Ponte:
         """Manda o efeito para a automacao do HA aplicar na luz (nao fica retido no broker)."""
         if not self.cli or not self.conectado:
             return False
-        self.cli.publish(self.t_luz_ha(), json.dumps(cmd), qos=1, retain=False)
+        info = self.cli.publish(self.t_luz_ha(), json.dumps(cmd), qos=1, retain=False)
+        if getattr(self.n, "desligando", False) and hasattr(info, "wait_for_publish"):
+            try:
+                info.wait_for_publish(timeout=1.5)   # o Windows vai fechar o app: garante a entrega
+            except Exception:
+                pass
         return True
 
     def apagar_periferico(self, chave):
@@ -4081,6 +4126,10 @@ def gui(iniciar_oculto=False):
             return
         n = nucleo.ativar_perfil_rapido(c["perfil_bloqueado"])
         log(T("Windows desligando: perfil %d ativado em %d teclado(s).") % (c["perfil_bloqueado"], n))
+        try:
+            nucleo.perifericos_no_desligar(c["perfil_bloqueado"])
+        except Exception as e:
+            log(T("Desligamento: erro (%s)") % e)
 
     desligamento = MonitorDesligamento(ao_desligar_windows, log=log)
     ponte.ao_mudar_bloqueio = monitor.reiniciar
