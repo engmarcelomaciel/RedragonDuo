@@ -26,7 +26,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.18.1"
+APP_VERSION = "2.18.2"
 
 
 # ---------------------------------------------------------------------------
@@ -2038,6 +2038,7 @@ class TuyaNuvem:
         return resp.get("result")
 
     def dispositivos(self):
+        self.erros = []
         tok = self._req("/v1.0/token", params={"grant_type": 1})["access_token"]
         lista, ultimo = [], ""
         for _ in range(20):
@@ -2049,20 +2050,36 @@ class TuyaNuvem:
             ultimo = r.get("last_row_key") or ""
             if not r.get("has_more") or not ultimo:
                 break
+        # a lista por conta do app (mesma rota da integracao Tuya BLE do HA) costuma trazer a chave
+        por_uid = {}
+        for uid in sorted({d.get("uid") for d in lista if d.get("uid")}):
+            try:
+                for x in self._req("/v1.0/users/%s/devices" % uid, tok) or []:
+                    por_uid[x.get("id")] = x
+            except Exception as e:
+                self.erros.append("users/devices: %s" % e)
         saida = []
         for d in lista:
             item = {k: d.get(k) or "" for k in ("id", "name", "local_key", "uuid", "category",
                                                "product_id", "product_name")}
+            item["erros"] = []
+            fontes = [por_uid.get(d["id"])]
             # desde 2023 a lista nem sempre traz a chave/uuid: pergunta o detalhe do aparelho
             for rota in ("/v2.0/cloud/thing/%s", "/v1.1/iot-03/devices/%s", "/v1.0/devices/%s"):
+                for det in fontes:
+                    for k in ("local_key", "uuid", "product_id", "category"):
+                        if not item.get(k) and (det or {}).get(k):
+                            item[k] = det[k]
+                fontes = []
                 if item["local_key"] and item["uuid"]:
                     break
                 try:
-                    det = self._req(rota % d["id"], tok) or {}
-                except Exception:
-                    continue
+                    fontes = [self._req(rota % d["id"], tok) or {}]
+                except Exception as e:
+                    item["erros"].append("%s: %s" % (rota.split("/%s")[0], e))
+            for det in fontes:
                 for k in ("local_key", "uuid", "product_id", "category"):
-                    if not item.get(k) and det.get(k):
+                    if not item.get(k) and (det or {}).get(k):
                         item[k] = det[k]
             try:
                 fi = self._req("/v1.0/iot-03/devices/factory-infos", tok, {"device_ids": d["id"]}) or []
@@ -2611,7 +2628,9 @@ class Nucleo:
     def adicionar_luz_ble(self, disp, nome=None):
         """disp: um item de TuyaNuvem.dispositivos()."""
         if not disp.get("local_key") or not disp.get("id"):
-            raise ValueError(T("A Tuya nao mandou a chave desse dispositivo.") + "\n\n" + T("Na plataforma Tuya, em Devices, mude a permissao (Device Permission) desse aparelho de Read para Control e busque de novo."))
+            detalhe = "\n".join((disp.get("erros") or [])[:4])
+            raise ValueError(T("A Tuya nao mandou a chave desse dispositivo.") + "\n\n" + T("Na plataforma Tuya, em Devices, mude a permissao (Device Permission) desse aparelho de Read para Control e busque de novo.")
+                             + ("\n\n" + detalhe if detalhe else ""))
         if not disp.get("mac") and not disp.get("uuid"):
             raise ValueError(T("A Tuya nao informou o endereco Bluetooth (MAC) desse dispositivo."))
         nome = (nome or disp.get("name") or disp["id"]).strip()
