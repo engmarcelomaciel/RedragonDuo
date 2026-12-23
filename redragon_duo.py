@@ -26,7 +26,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.18.5"
+APP_VERSION = "2.19.0"
 
 
 # ---------------------------------------------------------------------------
@@ -377,6 +377,11 @@ TRAD_EN = {
     "Luz '%s' (%s) adicionada em Outros dispositivos.": "Light '%s' (%s) added to Other devices.",
     "Adicionar luz do Home Assistant...": "Add Home Assistant light...",
     "Velocidade do efeito": "Effect speed",
+    "Outros dispositivos": "Other devices", "escolhida": "chosen", "automatica": "automatic",
+    "Clique: pinta com o pincel\nBotao direito: pega a cor\nDuplo clique: volta ao automatico\n(continua o degrade dos teclados)":
+        "Click: paint with the brush\nRight click: pick the color\nDouble click: back to automatic\n(continues the keyboards' gradient)",
+    "Cor de '%s' escolhida para o pincel.": "Color of '%s' picked for the brush.",
+    "Brilho de cada um (%):": "Brightness of each (%):",
     "Adicionar luz Bluetooth (Tuya)": "Add Bluetooth light (Tuya)",
     "Adicionar luz Bluetooth (Tuya)...": "Add Bluetooth light (Tuya)...",
     "Precisa de um projeto gratis em platform.tuya.com com o app Tuya/Smart Life vinculado.\nA chave da luz e buscada uma vez na nuvem; depois tudo funciona pelo Bluetooth do PC.\nFeche o app da luz no celular: ela aceita uma conexao Bluetooth por vez.":
@@ -2626,6 +2631,34 @@ class Nucleo:
         self.mouses = mouses + self._luzes_ha_objetos(antigos) + self._luzes_ble_objetos(antigos)
         return list(self.teclados)
 
+    # ---- cor de cada dispositivo nos padroes / "Cores por tecla" (por perfil) ----
+    def cores_perifericos(self, perfil):
+        return dict(((self.salvos.get("_cores_perif") or {}).get(str(int(perfil))) or {}))
+
+    def definir_cores_perifericos(self, perfil, cores, seguir=True):
+        """cores: {chave: '#rrggbb'}; quem nao estiver aqui continua o degrade dos teclados."""
+        limpas = {k: v for k, v in (cores or {}).items() if re.match(r"^#[0-9a-fA-F]{6}$", str(v or ""))}
+        with self.trava:
+            tudo = dict(self.salvos.get("_cores_perif") or {})
+            tudo[str(int(perfil))] = limpas
+            self.salvos["_cores_perif"] = tudo
+            salvar_config(self.salvos)
+        if seguir:
+            self.mouses_seguir(origem="cores")
+
+    def definir_intensidade(self, m, pct, seguir=True):
+        """Brilho proprio do dispositivo (%), aplicado em cima do brilho dos teclados ao seguir."""
+        pct = max(1, min(100, int(pct)))
+        with self.trava:
+            per = dict(self.salvos.get("_perifericos") or {})
+            c = dict(per.get(m.info["chave"]) or self.config_mouse(m))
+            c["intensidade"] = pct
+            per[m.info["chave"]] = c
+            self.salvos["_perifericos"] = per
+            salvar_config(self.salvos)
+        if seguir:
+            self.mouses_seguir(origem="cores")
+
     # ---- luzes controladas pelo Home Assistant (ex.: fans do PC) ----
     def luzes_ha(self):
         with self.trava:
@@ -2801,7 +2834,9 @@ class Nucleo:
             cfg_t = cfg_de(fonte)
             cores = self.cores_teclas(fonte, int(cfg_t.get("profile", 1)))
             degrade = []
+            fixas = {}
             if cfg_t.get("modo") == "Cores por tecla" and cfg_t.get("ligado", True):
+                fixas = self.cores_perifericos(int(cfg_t.get("profile", 1)))
                 # cores por tecla: o mouse e a luz do PC continuam o degrade a partir da ponta direita
                 try:
                     mesa = []
@@ -2817,8 +2852,12 @@ class Nucleo:
                 propria = cfg.get("velocidade", 1)
                 cfg.update(mouse_seguindo_teclado(cfg_t, cores))
                 cfg["velocidade"] = propria          # velocidade do pulso e de cada dispositivo
-                if degrade and cfg["modo"] == "Cor fixa":
+                if cfg["modo"] == "Cor fixa" and fixas.get(m.info["chave"]):
+                    cfg["cor"] = fixas[m.info["chave"]]          # cor escolhida para ele no "Cores por tecla"
+                elif degrade and cfg["modo"] == "Cor fixa":
                     cfg["cor"] = degrade[todos.index(m)]
+                intens = max(1, min(100, int(cfg.get("intensidade", 100))))
+                cfg["brilho"] = max(1, int(round(int(cfg.get("brilho", 100)) * intens / 100.0)))
                 cfg["ligado"] = cfg["modo"] != "Desligado"
                 try:
                     self.aplicar_mouse(m, cfg, origem=origem)
@@ -2940,6 +2979,7 @@ class Nucleo:
             cor = _cor_hsv(h - (base + j) * c["defasagem"] / 360.0, 1.0, 1.0)
             cfg = dict(self.config_mouse(m))
             cfg.update(modo="Cor fixa", cor=cor, ligado=True)
+            cfg["brilho"] = max(1, int(round(100 * max(1, min(100, int(cfg.get("intensidade", 100)))) / 100.0)))
             try:
                 self.cfg_ao_vivo = getattr(self, "cfg_ao_vivo", {})
                 self.cfg_ao_vivo[m.info["chave"]] = cfg   # o HA mostra a cor de agora, sem gravar
@@ -3059,6 +3099,8 @@ class Nucleo:
         with self.trava:
             self.salvos["_padrao_atual"] = nome
             salvar_config(self.salvos)
+        pf = int(perfil or (self.config(tecs[0]).get("profile", 1) if tecs else 1))
+        self.definir_cores_perifericos(pf, p.get("perifericos") or {})
         for fn in list(self.ouvintes_padroes):
             try:
                 fn()
@@ -5537,6 +5579,7 @@ def gui(iniciar_oculto=False):
         var_vivo = tk.BooleanVar(value=False)
         var_status = tk.StringVar(value=T("Clique ou arraste sobre as teclas para pintar. Botao direito pega a cor."))
         est = {"pincel": "#00ff41", "fundo": "#000000", "cores": {}, "itens": {}, "mapear": False,
+               "perif": {}, "disp": {},
                "sel": None, "aceso": {}, "led": tk.IntVar(value=0), "scan": None, "perfil": perfil_ativo}
 
         # ---- trabalhador: tudo que fala com os teclados roda fora da janela, em ordem
@@ -5580,6 +5623,7 @@ def gui(iniciar_oculto=False):
         def carregar_perfil():
             p = int(var_p.get())
             est["cores"] = {t["chave"]: nucleo.cores_teclas(t, p) for t in alvos}
+            est["perif"] = nucleo.cores_perifericos(p)
             est["fundo"] = est["cores"][alvos[0]["chave"]]["fundo"]
             amostra_fundo.configure(bg=est["fundo"])
 
@@ -5662,6 +5706,7 @@ def gui(iniciar_oculto=False):
             gerado = gerar_padrao(p, tecs)
             for t in alvos:
                 est["cores"][t["chave"]] = gerado[t["chave"]]
+            est["perif"] = dict(p.get("perifericos") or {})
             est["fundo"] = gerado[alvos[0]["chave"]]["fundo"]
             amostra_fundo.configure(bg=est["fundo"])
             desenhar()
@@ -5698,6 +5743,7 @@ def gui(iniciar_oculto=False):
             minha = pv["geracao"]
             p = int(var_p.get())
             copia = {k: {"fundo": v["fundo"], "teclas": dict(v["teclas"])} for k, v in est["cores"].items()}
+            perif = dict(est["perif"])
             nome = nome_selecionado()
 
             def trabalho():
@@ -5705,6 +5751,7 @@ def gui(iniciar_oculto=False):
                     return None          # ja escolheram outro: pula este
                 for t in alvos:
                     nucleo.aplicar_teclas(t, p, copia[t["chave"]], ativar=True)
+                nucleo.definir_cores_perifericos(p, perif)
                 with nucleo.trava:
                     nucleo.salvos["_padrao_atual"] = nome
                     salvar_config(nucleo.salvos)
@@ -5741,7 +5788,10 @@ def gui(iniciar_oculto=False):
                 c = est["cores"][t["chave"]]
                 lay = layout_de(t)
                 teclas[lay] = {n: c["teclas"].get(n, c["fundo"]) for n, *_ in LAYOUTS_TECLAS[lay]}
-            nucleo.salvar_padrao({"nome": nome, "tipo": "teclas", "fundo": est["fundo"], "teclas": teclas})
+            padrao = {"nome": nome, "tipo": "teclas", "fundo": est["fundo"], "teclas": teclas}
+            if est["perif"]:
+                padrao["perifericos"] = dict(est["perif"])     # mouse, luz do PC, barras...
+            nucleo.salvar_padrao(padrao)
             recarregar_padroes(nome)
             var_status.set(T("Padrao '%s' salvo. Ele ja aparece no Home Assistant.") % nome)
 
@@ -5989,6 +6039,34 @@ def gui(iniciar_oculto=False):
                     est["itens"][txt] = (t, nome, forma)
                 x0 += larg + 50
                 alt = max(alt, altura + oy)
+            # ---- outros dispositivos (mouse, luz do PC, barras...), na ordem da mesa
+            est["disp"] = {}
+            disps = list(nucleo.mouses)
+            if disps:
+                auto = continuar_degrade([(layout_de(t), est["cores"][t["chave"]]) for t in alvos], len(disps))
+                canvas.create_text(x0, 10, text=T("Outros dispositivos"), anchor="nw", fill="#e0e0e0",
+                                   font=("Segoe UI", 10, "bold"))
+                y = 40
+                for i, m in enumerate(disps):
+                    ch = m.info["chave"]
+                    manual = est["perif"].get(ch)
+                    cor = manual or (auto[i] if i < len(auto) else est["fundo"])
+                    forma = canvas.create_rectangle(x0, y, x0 + 130, y + 46, fill=cor, width=3 if manual else 2,
+                                                    outline="#ffa000" if manual else "#8a8a8a",
+                                                    dash=() if manual else (4, 3))
+                    icone = "\U0001f4a1 " if m.info.get("tipo") in ("ha", "ble") else "\U0001f5b1 "
+                    txt = canvas.create_text(x0 + 65, y + 16, text=icone + m.info["modelo"][:16],
+                                             fill=_texto_contraste(cor), font=("Segoe UI", 8, "bold"))
+                    sub = canvas.create_text(x0 + 65, y + 33, text=T("escolhida") if manual else T("automatica"),
+                                             fill=_texto_contraste(cor), font=("Segoe UI", 7))
+                    for it in (forma, txt, sub):
+                        est["disp"][it] = m
+                    y += 58
+                canvas.create_text(x0, y, anchor="nw", fill="#9a9a9a", font=("Segoe UI", 7),
+                                   text=T("Clique: pinta com o pincel\nBotao direito: pega a cor\n"
+                                          "Duplo clique: volta ao automatico\n(continua o degrade dos teclados)"))
+                x0 += 150
+                alt = max(alt, y + 60)
             try:
                 canvas.configure(width=int(x0), height=int(alt + 14))
             except Exception:
@@ -6028,7 +6106,27 @@ def gui(iniciar_oculto=False):
                                             outline="#ffffff", width=3, tags="selecao")
 
         # ---- pintura
+        def disp_em(e):
+            for it in reversed(canvas.find_overlapping(e.x, e.y, e.x, e.y)):
+                if it in est["disp"]:
+                    return est["disp"][it]
+            return None
+
+        def pintar_disp(m, cor):
+            if cor:
+                est["perif"][m.info["chave"]] = cor
+            else:
+                est["perif"].pop(m.info["chave"], None)
+            desenhar()
+            if var_vivo.get():
+                p, perif = int(var_p.get()), dict(est["perif"])
+                trabalhos.put(lambda: nucleo.definir_cores_perifericos(p, perif))
+
         def clique(e):
+            m = disp_em(e)
+            if m is not None and not est["mapear"]:
+                pintar_disp(m, est["pincel"])
+                return
             k = tecla_em(e)
             if k and est["scan"]:
                 achou_na_varredura(*k)
@@ -6055,6 +6153,13 @@ def gui(iniciar_oculto=False):
                     trabalhos.put(lambda: nucleo.pintar_leds(t, p, [(idx, cor)]))
 
         def conta_gotas(e):
+            m = disp_em(e)
+            if m is not None:
+                for it, mm in est["disp"].items():
+                    if mm is m and canvas.type(it) == "rectangle":
+                        definir_pincel(canvas.itemcget(it, "fill"))
+                var_status.set(T("Cor de '%s' escolhida para o pincel.") % m.info["modelo"])
+                return
             k = tecla_em(e)
             if not k or est["mapear"]:
                 return
@@ -6066,6 +6171,7 @@ def gui(iniciar_oculto=False):
         canvas.bind("<Button-1>", clique)
         canvas.bind("<B1-Motion>", pintar)
         canvas.bind("<Button-3>", conta_gotas)
+        canvas.bind("<Double-Button-1>", lambda e: (pintar_disp(disp_em(e), None) if disp_em(e) else None))
 
         def definir_pincel(c):
             est["pincel"] = c
@@ -6107,11 +6213,13 @@ def gui(iniciar_oculto=False):
             p = int(var_p.get())
             ativar = var_ativar.get() if ativar is None else ativar
             copia = {k: {"fundo": v["fundo"], "teclas": dict(v["teclas"])} for k, v in est["cores"].items()}
+            perif = dict(est["perif"])
 
             def trabalho():
                 n = 0
                 for t in alvos:
                     n += nucleo.aplicar_teclas(t, p, copia[t["chave"]], ativar=ativar)
+                nucleo.definir_cores_perifericos(p, perif)
                 return T("Perfil %d gravado: %d teclas%s.") % (p, n, T(" e perfil ativado") if ativar else "")
             msgs.put(T("Gravando o perfil %d nos teclados...") % p)
             trabalhos.put(trabalho)
@@ -6365,6 +6473,28 @@ def gui(iniciar_oculto=False):
             cb = ttk.Combobox(rodape_lay, textvariable=v, values=list(NOMES_LAYOUT.values()), state="readonly", width=20)
             cb.pack(side="left", padx=(4, 16))
             cb.bind("<<ComboboxSelected>>", lambda e, t=t, v=v: mudar_layout(t, v))
+
+        # ---- brilho proprio de cada dispositivo
+        if nucleo.mouses:
+            intf = ttk.Frame(win, padding=(10, 4, 10, 0))
+            intf.pack(fill="x")
+            ttk.Label(intf, text=T("Brilho de cada um (%):")).pack(side="left")
+            agend = {}
+
+            def mudar_int(m, var):
+                if agend.get(m.info["chave"]):
+                    try:
+                        win.after_cancel(agend[m.info["chave"]])
+                    except Exception:
+                        pass
+                agend[m.info["chave"]] = win.after(400, lambda: trabalhos.put(
+                    lambda: nucleo.definir_intensidade(m, int(float(var.get())))))
+            for m in nucleo.mouses:
+                v = tk.IntVar(value=int(nucleo.config_mouse(m).get("intensidade", 100)))
+                ttk.Label(intf, text=m.info["modelo"][:16]).pack(side="left", padx=(12, 2))
+                ttk.Scale(intf, from_=5, to=100, variable=v, length=110,
+                          command=lambda _x, m=m, v=v: mudar_int(m, v)).pack(side="left")
+                ttk.Label(intf, textvariable=v, width=3).pack(side="left")
 
         # ---- rodape
         rodape = ttk.Frame(win, padding=(10, 6, 10, 10))

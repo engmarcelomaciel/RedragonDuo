@@ -119,6 +119,13 @@ No HA aparece a luz **Setup PC**, que comanda teclados, mouse e luz do PC de uma
 
 A ordem da mesa é: teclados da esquerda para a direita, depois o mouse, depois a luz do PC. Com **Cores por tecla** (padrões), o mouse e a luz do PC continuam o degradê a partir da ponta direita do último teclado. Efeitos animados do próprio teclado (arco-íris, respiração colorida) não dá para emendar: o teclado não informa ao app qual cor está mostrando, então o mouse e a luz do PC fazem o ciclo deles.
 
+### Mouse, luz do PC e barras no "Cores por tecla"
+
+A janela **Cores por tecla** mostra também os outros dispositivos (mouse, luz do PC, barras...) à direita dos teclados.
+Por padrão eles continuam o degradê dos teclados (*automática*). Clique num deles para pintá-lo com a cor do pincel,
+botão direito pega a cor e duplo clique volta ao automático. A cor escolhida fica salva no perfil e vai junto quando
+você salva o desenho como padrão. Embaixo, **Brilho de cada um (%)** reduz o brilho de cada dispositivo separadamente.
+
 ### Ciclo sincronizado
 
 Desligado por padrão. Liga em **Configurações → Ciclo sincronizado...**, no interruptor **Ciclo sincronizado** do HA ou no efeito "Ciclo sincronizado" do Setup PC. O próprio app troca a cor de todos ao mesmo tempo, com todos na mesma cor. Se quiser que as cores andem pela mesa (dos teclados até a luz do PC), aumente a **diferença de cor entre um aparelho e o próximo** (0 = todos iguais; 20–40 graus = onda). Dá para ajustar o intervalo entre trocas (5–300 s, padrão 15 s), quanto a cor anda a cada troca, a diferença entre um aparelho e o próximo e se os teclados ficam em cor fixa ou respiração. Cada troca grava a cor nos teclados, por isso o intervalo mínimo é 5 s; prefira 15 s ou mais. Com o PC bloqueado o ciclo pausa. Escolher uma cor ou outro efeito no Setup PC desliga o ciclo.
