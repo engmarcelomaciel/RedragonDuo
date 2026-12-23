@@ -26,7 +26,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.18.4"
+APP_VERSION = "2.18.5"
 
 
 # ---------------------------------------------------------------------------
@@ -400,7 +400,7 @@ TRAD_EN = {
     "Luz Bluetooth '%s' conectada.": "Bluetooth light '%s' connected.",
     "a luz recusou o comando (codigo %d)": "the light rejected the command (code %d)",
     "Luz Bluetooth": "Bluetooth light", "presente": "present", "vazio": "empty",
-    "Ciclo sincronizado": "Synced color cycle",
+    "Ciclo sincronizado": "Synced color cycle", "PC ligado": "PC on",
     "Respira\u00e7\u00e3o": "Breathing", "Respira\u00e7\u00e3o colorida": "Color breathing", "Arco-\u00edris": "Rainbow",
     "Padr\u00e3o de cores": "Color preset", "Setup PC": "PC setup",
     "Teclados, mouse e luz do PC juntos": "Keyboards, mouse and PC light together",
@@ -3883,6 +3883,18 @@ class Ponte:
             self.publicar_mouse(m.info["chave"])
         self.publicar_mesa()
 
+    def avisar_desligando(self):
+        """Windows desligando: avisa o HA ja (sem esperar o broker perceber a queda, ~90 s)."""
+        self.n.desligando = True
+        if not self.cli or not self.conectado:
+            return
+        try:
+            info = self.cli.publish(self.t_status(), "offline", qos=1, retain=True)
+            if hasattr(info, "wait_for_publish"):
+                info.wait_for_publish(timeout=1.5)
+        except Exception:
+            pass
+
     def t_luz_ha(self):
         return "%s/luz_ha/aplicar" % self._base()
 
@@ -4394,6 +4406,10 @@ class Ponte:
             "device": disp,
         }
         self.cli.publish("%s/switch/redragonduo_grupo_ciclo/config" % pre, json.dumps(ciclo), qos=1, retain=True)
+        pc = {"name": T("PC ligado"), "unique_id": "redragonduo_grupo_pc_ligado", "state_topic": self.t_status(),
+              "payload_on": "online", "payload_off": "offline", "device_class": "power",
+              "icon": "mdi:desktop-tower", "device": disp}   # sem availability: desligado, nao "indisponivel"
+        self.cli.publish("%s/binary_sensor/redragonduo_grupo_pc_ligado/config" % pre, json.dumps(pc), qos=1, retain=True)
         self.cli.subscribe(self.t_ciclo("set"), qos=1)
         self.publicar_ciclo()
         # remove o sensor antigo "PC em uso" (v2.6.0): config vazia apaga a entidade no HA
@@ -4713,14 +4729,14 @@ def gui(iniciar_oculto=False):
     def ao_desligar_windows():
         c = dict(BLOQUEIO_PADRAO)
         c.update(nucleo.salvos.get("_bloqueio", {}))
-        if not c["no_desligar"]:
-            return
-        n = nucleo.ativar_perfil_rapido(c["perfil_bloqueado"])
-        log(T("Windows desligando: perfil %d ativado em %d teclado(s).") % (c["perfil_bloqueado"], n))
-        try:
-            nucleo.perifericos_no_desligar(c["perfil_bloqueado"])
-        except Exception as e:
-            log(T("Desligamento: erro (%s)") % e)
+        if c["no_desligar"]:
+            n = nucleo.ativar_perfil_rapido(c["perfil_bloqueado"])
+            log(T("Windows desligando: perfil %d ativado em %d teclado(s).") % (c["perfil_bloqueado"], n))
+            try:
+                nucleo.perifericos_no_desligar(c["perfil_bloqueado"])
+            except Exception as e:
+                log(T("Desligamento: erro (%s)") % e)
+        ponte.avisar_desligando()            # HA: "PC ligado" vira desligado na hora
 
     desligamento = MonitorDesligamento(ao_desligar_windows, log=log)
     ponte.ao_mudar_bloqueio = monitor.reiniciar
