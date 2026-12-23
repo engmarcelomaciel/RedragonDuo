@@ -129,11 +129,12 @@ Serve para luzes que o app não acessa direto, mas que o HA já controla: por ex
 
 1. No app: **Ferramentas → Adicionar luz do Home Assistant...**, informe o ID da luz (ex.: `light.escritorio_led_pc`) e um nome. Ela aparece em **Outros dispositivos**, com as mesmas opções do mouse (cor fixa, respiração, ciclo de cores, brilho, velocidade e **Seguir os teclados**). A velocidade do pulso é de cada dispositivo (0 = 4 s, 1 = 2,5 s, 2 = 1,6 s, 3 = 1 s por ciclo; na luz do HA o mínimo é 1,6 s), mesmo seguindo os teclados; no HA ela aparece como **Velocidade do efeito**. O botão ✕ remove.
 2. No HA aparece um dispositivo com esse nome, com uma luz e o interruptor **Seguir os teclados**.
-3. O app só publica o comando em `redragonduo/luz_ha/aplicar` (JSON: `entity_id`, `efeito` = `fixo|respiracao|ciclo|desligado`, `rgb`, `brilho` 0–255, `periodo` em segundos). Quem aplica na luz é esta automação do HA (cole em **Configurações → Automações → Criar → Editar em YAML**):
+3. O app só publica o comando em `redragonduo/luz_ha/aplicar` (JSON: `entity_id`, `efeito` = `fixo|desligado`, `rgb`, `brilho` 0–255, `transicao` em segundos). Quem aplica na luz é esta automação do HA (cole em **Configurações → Automações → Criar → Editar em YAML**):
 
 ```yaml
 alias: RedragonDuo - luz do HA segue os teclados
-mode: restart
+mode: parallel
+max: 40
 max_exceeded: silent
 triggers:
   - trigger: mqtt
@@ -146,57 +147,22 @@ actions:
       efeito: "{{ trigger.payload_json.efeito | default('fixo') }}"
       cor: "{{ trigger.payload_json.rgb | default([255, 255, 255]) }}"
       brilho: "{{ trigger.payload_json.brilho | default(255) | int(255) }}"
-      meio: "{{ ((trigger.payload_json.periodo | default(6) | float(6)) / 2) | round(2) }}"
-      passo: "{{ ((trigger.payload_json.periodo | default(6) | float(6)) / 6) | round(2) }}"
-  - variables:
-      baixo: "{{ [3, (brilho * 0.08) | int] | max }}"
+      transicao: "{{ trigger.payload_json.transicao | default(0.4) | float(0.4) }}"
   - choose:
       - conditions: "{{ efeito == 'desligado' }}"
         sequence:
           - action: light.turn_off
             target: {entity_id: "{{ alvo }}"}
+            data: {transition: 0.5}
             continue_on_error: true
-      - conditions: "{{ efeito == 'respiracao' }}"
-        sequence:
-          - action: light.turn_on
-            target: {entity_id: "{{ alvo }}"}
-            data: {rgb_color: "{{ cor }}", brightness: "{{ brilho }}", transition: 0.3}
-            continue_on_error: true
-          - delay: {seconds: 0.5}
-          - repeat:
-              while: "{{ is_state(alvo, 'on') and repeat.index < 20000 }}"
-              sequence:
-                - action: light.turn_on
-                  target: {entity_id: "{{ alvo }}"}
-                  data: {brightness: "{{ baixo }}", transition: "{{ meio }}"}
-                  continue_on_error: true
-                - delay: {seconds: "{{ meio }}"}
-                - action: light.turn_on
-                  target: {entity_id: "{{ alvo }}"}
-                  data: {brightness: "{{ brilho }}", transition: "{{ meio }}"}
-                  continue_on_error: true
-                - delay: {seconds: "{{ meio }}"}
-      - conditions: "{{ efeito == 'ciclo' }}"
-        sequence:
-          - repeat:
-              while: "{{ is_state(alvo, 'on') or repeat.index == 1 }}"
-              sequence:
-                - repeat:
-                    for_each: [0, 60, 120, 180, 240, 300]
-                    sequence:
-                      - action: light.turn_on
-                        target: {entity_id: "{{ alvo }}"}
-                        data: {hs_color: ["{{ repeat.item }}", 100], brightness: "{{ brilho }}", transition: "{{ passo }}"}
-                        continue_on_error: true
-                      - delay: {seconds: "{{ passo }}"}
     default:
       - action: light.turn_on
         target: {entity_id: "{{ alvo }}"}
-        data: {rgb_color: "{{ cor }}", brightness: "{{ brilho }}", transition: 0.4}
+        data: {rgb_color: "{{ cor }}", brightness: "{{ brilho }}", transition: "{{ transicao }}"}
         continue_on_error: true
 ```
 
-A respiração e o ciclo são feitos pelo HA (a luz recebe um comando a cada poucos segundos) e param quando chega outro comando ou quando a luz é desligada. Se o tópico base do MQTT não for `redragonduo`, troque na automação.
+A respiração e o ciclo são feitos pelo próprio app, que manda um quadro a cada 0,5 s para cada luz (por isso várias luzes do HA podem animar ao mesmo tempo, cada uma no seu ritmo). Se o tópico base do MQTT não for `redragonduo`, troque na automação.
 
 Detalhes técnicos:
 - Tópicos: `redragonduo/<id>/set`, `redragonduo/<id>/state`, `redragonduo/<id>/rainbow/set|state`, grupo em `redragonduo/grupo/set|state` e `redragonduo/grupo/rainbow/set|state`, velocidade em `redragonduo/<id>/speed/set|state` e `redragonduo/grupo/speed/set|state`, perfil em `redragonduo/grupo/profile/set|state`, sensor Estado do PC em `redragonduo/grupo/pc/state` (Bloqueado/Desbloqueado), automação de bloqueio em `redragonduo/grupo/bloqueio/{ativo,perfil_bloqueado,perfil_desbloqueado,no_desligar}/set|state`, botão de sincronizar em `redragonduo/grupo/sync/press`, disponibilidade em `redragonduo/status` (LWT `offline`).

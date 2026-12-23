@@ -26,7 +26,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.18.3"
+APP_VERSION = "2.18.4"
 
 
 # ---------------------------------------------------------------------------
@@ -1943,11 +1943,43 @@ class LuzHomeAssistant:
         self.info = {"tipo": "ha", "chave": "ha:" + entidade, "entidade": entidade,
                      "modelo": (item.get("nome") or entidade).strip()}
 
+    PASSO_ANIM = 0.5                         # s entre quadros da respiracao/ciclo (transicao do mesmo tamanho)
+
     def aplicar(self, cfg):
-        publicar = getattr(self.n, "publicar_luz_ha", None)
-        if not publicar or not publicar(comando_luz_ha(self.info["entidade"], cfg)):
+        """Cor fixa/desligado: um comando. Respiracao e ciclo: o PROPRIO app anima, mandando um
+        quadro a cada PASSO_ANIM (cada luz anda sozinha; a automacao do HA so aplica)."""
+        self._ger = getattr(self, "_ger", 0) + 1
+        ger = self._ger
+        cmd = comando_luz_ha(self.info["entidade"], cfg)
+        animado = cmd["efeito"] in ("respiracao", "ciclo")
+        if not self._publicar(self._quadro(cmd, 0.0) if animado else dict(cmd, transicao=0.4)):
             raise RuntimeError(T("o MQTT nao esta conectado (a luz e controlada pelo Home Assistant)"))
+        if animado:
+            threading.Thread(target=self._animar, args=(cmd, ger), daemon=True).start()
         return 1
+
+    def _publicar(self, cmd):
+        publicar = getattr(self.n, "publicar_luz_ha", None)
+        return bool(publicar and publicar(cmd))
+
+    def _quadro(self, cmd, fase):
+        r, g, b = cmd["rgb"]
+        brilho = cmd["brilho"]
+        if cmd["efeito"] == "respiracao":
+            brilho = max(3, int(brilho * (0.54 + 0.46 * math.cos(2 * math.pi * fase))))
+        else:
+            r, g, b = [int(round(x * 255)) for x in colorsys.hsv_to_rgb(fase % 1.0, 1.0, 1.0)]
+        return {"entity_id": cmd["entity_id"], "efeito": "fixo", "rgb": [r, g, b], "brilho": brilho,
+                "transicao": self.PASSO_ANIM}
+
+    def _animar(self, cmd, ger):
+        t0 = time.time()
+        per = max(PERIODO_MIN_LUZ_HA, float(cmd.get("periodo", 2.5)))
+        while ger == self._ger and not getattr(self.n, "desligando", False):
+            time.sleep(self.PASSO_ANIM)
+            if ger != self._ger:
+                return
+            self._publicar(self._quadro(cmd, (time.time() - t0) / per))
 
 
 # ---------------------------------------------------------------------------
