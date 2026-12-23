@@ -26,7 +26,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.19.0"
+APP_VERSION = "2.19.1"
 
 
 # ---------------------------------------------------------------------------
@@ -382,6 +382,7 @@ TRAD_EN = {
         "Click: paint with the brush\nRight click: pick the color\nDouble click: back to automatic\n(continues the keyboards' gradient)",
     "Cor de '%s' escolhida para o pincel.": "Color of '%s' picked for the brush.",
     "Brilho de cada um (%):": "Brightness of each (%):",
+    "Pulsar com os efeitos": "Pulse with effects", "HA -> '%s': pulsar com os efeitos %s": "HA -> '%s': pulse with effects %s",
     "Adicionar luz Bluetooth (Tuya)": "Add Bluetooth light (Tuya)",
     "Adicionar luz Bluetooth (Tuya)...": "Add Bluetooth light (Tuya)...",
     "Precisa de um projeto gratis em platform.tuya.com com o app Tuya/Smart Life vinculado.\nA chave da luz e buscada uma vez na nuvem; depois tudo funciona pelo Bluetooth do PC.\nFeche o app da luz no celular: ela aceita uma conexao Bluetooth por vez.":
@@ -1808,7 +1809,7 @@ LOGI_EFEITO_ID = {"Desligado": 0x0000, "Cor fixa": 0x0001, "Ciclo de cores": 0x0
 PERIODO_VELOC = {0: 4000, 1: 2500, 2: 1600, 3: 1000}     # ms por ciclo (respiracao / ciclo de cores)
 PERIODO_MIN_LUZ_HA = 1.6                                 # s: luz via HA recebe um comando a cada meio periodo
 MOUSE_PADRAO = {"nome": "", "ligado": True, "modo": "Cor fixa", "cor": "#00ff41", "brilho": 100,
-                "velocidade": 1, "seguir": True}
+                "velocidade": 1, "seguir": True, "pulsar": True}
 
 
 def listar_mouses(hid=None):
@@ -2646,6 +2647,19 @@ class Nucleo:
         if seguir:
             self.mouses_seguir(origem="cores")
 
+    def definir_pulsar(self, m, pulsar):
+        """False: quando o teclado tem efeito animado (chuva, ondas...), este fica com a luz parada."""
+        with self.trava:
+            per = dict(self.salvos.get("_perifericos") or {})
+            c = dict(per.get(m.info["chave"]) or self.config_mouse(m))
+            c["pulsar"] = bool(pulsar)
+            per[m.info["chave"]] = c
+            self.salvos["_perifericos"] = per
+            salvar_config(self.salvos)
+        self._avisar_periferico(m.info["chave"], "gui")
+        if c.get("seguir"):
+            self.mouses_seguir(origem="gui")
+
     def definir_intensidade(self, m, pct, seguir=True):
         """Brilho proprio do dispositivo (%), aplicado em cima do brilho dos teclados ao seguir."""
         pct = max(1, min(100, int(pct)))
@@ -2852,6 +2866,9 @@ class Nucleo:
                 propria = cfg.get("velocidade", 1)
                 cfg.update(mouse_seguindo_teclado(cfg_t, cores))
                 cfg["velocidade"] = propria          # velocidade do pulso e de cada dispositivo
+                if not cfg.get("pulsar", True) and cfg["modo"] in ("Respiracao (cor escolhida)", "Ciclo de cores"):
+                    cfg["modo"] = "Cor fixa"         # efeito animado no teclado, mas este fica com a luz parada
+                    cfg["cor"] = cfg.get("cor") if cfg_t.get("arcoiris") else cfg_t.get("cor", cfg.get("cor", "#ffffff"))
                 if cfg["modo"] == "Cor fixa" and fixas.get(m.info["chave"]):
                     cfg["cor"] = fixas[m.info["chave"]]          # cor escolhida para ele no "Cores por tecla"
                 elif degrade and cfg["modo"] == "Cor fixa":
@@ -4045,6 +4062,12 @@ class Ponte:
                    "availability": disponib, "device": disp}
             self.cli.publish("%s/number/redragonduo_mouse_%s_velocidade/config" % (pre, mid), json.dumps(vel),
                              qos=1, retain=True)
+            pul = {"name": T("Pulsar com os efeitos"), "unique_id": "redragonduo_mouse_%s_pulsar" % mid,
+                   "command_topic": self.t_mouse(mid, "pulsar/set"), "state_topic": self.t_mouse(mid, "pulsar/state"),
+                   "availability": disponib, "icon": "mdi:heart-pulse", "device": disp}
+            self.cli.publish("%s/switch/redragonduo_mouse_%s_pulsar/config" % (pre, mid), json.dumps(pul),
+                             qos=1, retain=True)
+            self.cli.subscribe(self.t_mouse(mid, "pulsar/set"), qos=1)
             self.cli.subscribe(self.t_mouse(mid, "speed/set"), qos=1)
             self.cli.publish("%s/light/redragonduo_mouse_%s/config" % (pre, mid), json.dumps(luz), qos=1, retain=True)
             self.cli.publish("%s/switch/redragonduo_mouse_%s_seguir/config" % (pre, mid), json.dumps(seg),
@@ -4067,13 +4090,28 @@ class Ponte:
         self.cli.publish(self.t_mouse(mid, "state"), json.dumps(est), qos=1, retain=True)
         self.cli.publish(self.t_mouse(mid, "seguir/state"), "ON" if cfg.get("seguir") else "OFF", qos=1, retain=True)
         self.cli.publish(self.t_mouse(mid, "speed/state"), str(int(cfg.get("velocidade", 1))), qos=1, retain=True)
+        self.cli.publish(self.t_mouse(mid, "pulsar/state"), "ON" if cfg.get("pulsar", True) else "OFF",
+                         qos=1, retain=True)
 
     def _tratar_mouse(self, topico, payload):
         for m in self.n.mouses:
             mid = id_teclado(m.info["chave"])
-            if topico not in (self.t_mouse(mid, "set"), self.t_mouse(mid, "seguir/set"), self.t_mouse(mid, "speed/set")):
+            if topico not in (self.t_mouse(mid, "set"), self.t_mouse(mid, "seguir/set"), self.t_mouse(mid, "speed/set"),
+                              self.t_mouse(mid, "pulsar/set")):
                 continue
             cfg = dict(self.n.config_mouse(m))
+            if topico.endswith("pulsar/set"):
+                cfg["pulsar"] = payload.strip().upper() == "ON"
+                self.log(T("HA -> '%s': pulsar com os efeitos %s") % (cfg["nome"], payload.strip()))
+                with self.n.trava:
+                    per = dict(self.n.salvos.get("_perifericos") or {})
+                    per[m.info["chave"]] = cfg
+                    self.n.salvos["_perifericos"] = per
+                    salvar_config(self.n.salvos)
+                if cfg.get("seguir"):
+                    self.n.mouses_seguir(origem="mqtt")
+                self.publicar_mouse(m.info["chave"])
+                return True
             if topico.endswith("speed/set"):
                 cfg["velocidade"] = max(0, min(3, int(round(float(payload)))))
                 self.log(T("HA -> '%s': velocidade do efeito %d") % (cfg["nome"], cfg["velocidade"]))
@@ -5050,6 +5088,7 @@ def gui(iniciar_oculto=False):
             self.var_brilho = tk.IntVar(value=cfg["brilho"])
             self.var_veloc = tk.IntVar(value=cfg["velocidade"])
             self.var_seguir = tk.BooleanVar(value=cfg["seguir"])
+            self.var_pulsar = tk.BooleanVar(value=cfg.get("pulsar", True))
             luz_ha = m.info.get("tipo") in ("ha", "ble")
             ttk.Label(f, text=("\U0001f4a1 %s" if luz_ha else "\U0001f5b1 %s") % m.info["modelo"],
                       style="Titulo.TLabel", width=18).pack(side="left")
@@ -5066,6 +5105,8 @@ def gui(iniciar_oculto=False):
             ttk.Spinbox(f, from_=0, to=3, textvariable=self.var_veloc, width=3, state="readonly").pack(side="left")
             ttk.Checkbutton(f, text=T("Seguir os teclados"), variable=self.var_seguir,
                             command=self.mudar_seguir).pack(side="left", padx=(12, 0))
+            ttk.Checkbutton(f, text=T("Pulsar com os efeitos"), variable=self.var_pulsar,
+                            command=self.mudar_pulsar).pack(side="left", padx=(8, 0))
             if luz_ha:
                 ttk.Button(f, text="\u2715", width=3, command=self.remover).pack(side="right", padx=(4, 0))
             ttk.Button(f, text=T("Aplicar"), command=self.aplicar).pack(side="right")
@@ -5089,6 +5130,10 @@ def gui(iniciar_oculto=False):
             self.var_brilho.set(int(cfg.get("brilho", 100)))
             self.var_veloc.set(int(cfg.get("velocidade", 1)))
             self.var_seguir.set(bool(cfg.get("seguir")))
+            self.var_pulsar.set(bool(cfg.get("pulsar", True)))
+
+        def mudar_pulsar(self):
+            nucleo.definir_pulsar(self.m, bool(self.var_pulsar.get()))
 
         def escolher_cor(self):
             c = colorchooser.askcolor(color=self.var_cor, parent=root, title=self.m.info["modelo"])
@@ -5104,7 +5149,7 @@ def gui(iniciar_oculto=False):
                 brilho = 100
             cfg.update(ligado=bool(self.var_ligado.get()), modo=T_volta(self.var_modo.get(), EFEITOS_MOUSE),
                        cor=self.var_cor, brilho=brilho, velocidade=int(self.var_veloc.get()),
-                       seguir=bool(self.var_seguir.get()))
+                       seguir=bool(self.var_seguir.get()), pulsar=bool(self.var_pulsar.get()))
             return cfg
 
         def aplicar(self):
