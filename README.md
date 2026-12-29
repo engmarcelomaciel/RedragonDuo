@@ -132,6 +132,13 @@ Quando o teclado está num efeito animado de uma cor (Chuva, Ondas...), os outro
 Desmarque **Pulsar com os efeitos** na linha do dispositivo (ou desligue o switch de mesmo nome no Home Assistant)
 para ele ficar com a luz parada.
 
+### Correção de cor por teclado
+
+Cada modelo tem LEDs com equilíbrio de cor diferente (ex.: o branco sai lilás num e ciano no outro).
+No painel do teclado, **Correção de cor...** abre três ajustes (vermelho, verde e azul, em %). Marque
+**Testar** para mostrar a mesma cor nos dois teclados e baixe o canal que está sobrando até ficarem iguais.
+A correção vale para todos os efeitos, padrões e cores por tecla.
+
 ### Ciclo sincronizado
 
 Desligado por padrão. Liga em **Configurações → Ciclo sincronizado...**, no interruptor **Ciclo sincronizado** do HA ou no efeito "Ciclo sincronizado" do Setup PC. O próprio app troca a cor de todos ao mesmo tempo, com todos na mesma cor. Se quiser que as cores andem pela mesa (dos teclados até a luz do PC), aumente a **diferença de cor entre um aparelho e o próximo** (0 = todos iguais; 20–40 graus = onda). Dá para ajustar o intervalo entre trocas (5–300 s, padrão 15 s), quanto a cor anda a cada troca, a diferença entre um aparelho e o próximo e se os teclados ficam em cor fixa ou respiração. Cada troca grava a cor nos teclados, por isso o intervalo mínimo é 5 s; prefira 15 s ou mais. Com o PC bloqueado o ciclo pausa. Escolher uma cor ou outro efeito no Setup PC desliga o ciclo.

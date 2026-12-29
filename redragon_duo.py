@@ -26,7 +26,7 @@ import sys
 import time
 
 APP_NAME = "Redragon Duo"
-APP_VERSION = "2.19.1"
+APP_VERSION = "2.20.0"
 
 
 # ---------------------------------------------------------------------------
@@ -382,7 +382,13 @@ TRAD_EN = {
         "Click: paint with the brush\nRight click: pick the color\nDouble click: back to automatic\n(continues the keyboards' gradient)",
     "Cor de '%s' escolhida para o pincel.": "Color of '%s' picked for the brush.",
     "Brilho de cada um (%):": "Brightness of each (%):",
-    "Pulsar com os efeitos": "Pulse with effects", "HA -> '%s': pulsar com os efeitos %s": "HA -> '%s': pulse with effects %s",
+    "Pulsar com os efeitos": "Pulse with effects",
+    "Correcao de cor...": "Color correction...", "Correcao de cor - %s": "Color correction - %s",
+    "Os LEDs de cada teclado tem um equilibrio de cor diferente. Baixe o canal que esta sobrando (ex.: se o branco sai lilas, baixe o azul e o vermelho) ate ficar igual ao outro teclado. Vale para todos os efeitos, padroes e cores por tecla.":
+        "Each keyboard's LEDs have a different color balance. Lower the channel that is too strong (e.g. if white looks lilac, lower blue and red) until it matches the other keyboard. Applies to every effect, preset and per-key color.",
+    "Vermelho": "Red", "Verde": "Green", "Azul": "Blue",
+    "Testar: mostrar a mesma cor nos teclados": "Test: show the same color on the keyboards",
+    "Sem correcao (100%)": "No correction (100%)", "  ERRO (correcao de cor): %s": "  ERROR (color correction): %s", "HA -> '%s': pulsar com os efeitos %s": "HA -> '%s': pulse with effects %s",
     "Adicionar luz Bluetooth (Tuya)": "Add Bluetooth light (Tuya)",
     "Adicionar luz Bluetooth (Tuya)...": "Add Bluetooth light (Tuya)...",
     "Precisa de um projeto gratis em platform.tuya.com com o app Tuya/Smart Life vinculado.\nA chave da luz e buscada uma vez na nuvem; depois tudo funciona pelo Bluetooth do PC.\nFeche o app da luz no celular: ela aceita uma conexao Bluetooth por vez.":
@@ -522,6 +528,29 @@ def reordenar_cor(r, g, b, ordem):
     v = {"R": r, "G": g, "B": b}
     ordem = ordem if ordem in ORDENS_COR else "RGB"
     return v[ordem[0]], v[ordem[1]], v[ordem[2]]
+
+
+def corrigir_cor(r, g, b, corr=None):
+    """Correcao de cor do teclado: cada canal em % (ex.: [70, 100, 80]). Os LEDs de cada modelo
+    tem um equilibrio diferente; isto deixa os teclados com a mesma cor na pratica."""
+    if not corr or list(corr) == [100, 100, 100]:
+        return r, g, b
+    try:
+        f = [max(0, min(100, int(x))) / 100.0 for x in corr][:3]
+    except Exception:
+        return r, g, b
+    return tuple(int(round(c * k)) for c, k in zip((r, g, b), f))
+
+
+def descorrigir_cor(r, g, b, corr=None):
+    """Inverso aproximado de corrigir_cor (para a leitura do teclado)."""
+    if not corr or list(corr) == [100, 100, 100]:
+        return r, g, b
+    try:
+        f = [max(0, min(100, int(x))) / 100.0 for x in corr][:3]
+    except Exception:
+        return r, g, b
+    return tuple(min(255, int(round(c / k))) if k > 0 else c for c, k in zip((r, g, b), f))
 
 
 def _checksum(pkt):
@@ -1069,13 +1098,13 @@ def _cor_rgb(hexcor):
     return int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
 
 
-def pacotes_leds(profile, leds, ordem="RGB", modo_por_tecla=True):
+def pacotes_leds(profile, leds, ordem="RGB", modo_por_tecla=True, corr=None):
     """leds: lista de (indice, '#rrggbb'). Liga o modo 'Cores por tecla' no perfil e grava as cores."""
     pk = []
     if modo_por_tecla:
         pk.append(_setting_packet(profile, CAMPO_MODO, MODOS["Cores por tecla"]))
     for indice, cor in leds:
-        r, g, b = reordenar_cor(*(_cor_rgb(cor) + (ordem,)))
+        r, g, b = reordenar_cor(*(corrigir_cor(*_cor_rgb(cor), corr) + (ordem,)))
         pk.append(pacote_led(profile, int(indice), r, g, b))
     return _wrap(*pk)
 
@@ -1087,6 +1116,7 @@ def pacotes_config(cfg):
         raise ValueError(T("perfil deve ser 1, 2 ou 3"))
     cor = cfg.get("cor", "#ff0000").lstrip("#")
     r, g, b = int(cor[0:2], 16), int(cor[2:4], 16), int(cor[4:6], 16)
+    r, g, b = corrigir_cor(r, g, b, cfg.get("correcao_cor"))
     r, g, b = reordenar_cor(r, g, b, cfg.get("ordem_cor", "RGB"))
     brilho_max = max(1, min(BRILHO_MAX, int(cfg.get("brilho_max", BRILHO_MAX))))
     seq = []
@@ -1452,7 +1482,7 @@ def decodificar_config(r, cfg_atual):
     ordem = novo.get("ordem_cor", "RGB")
     ordem = ordem if ordem in ORDENS_COR else "RGB"
     v = {ordem[i]: r[13 + i] for i in range(3)}
-    novo["cor"] = "#%02x%02x%02x" % (v["R"], v["G"], v["B"])
+    novo["cor"] = "#%02x%02x%02x" % descorrigir_cor(v["R"], v["G"], v["B"], novo.get("correcao_cor"))
     return novo
 
 
@@ -2589,7 +2619,7 @@ def cfg_teclado(salvos, teclado):
     return base
 
 
-CAMPOS_EXTRAS = ("teclas", "mapa_led", "mapas", "layout", "keymap_original")   # guardados mesmo quando quem aplica nao os conhece
+CAMPOS_EXTRAS = ("teclas", "mapa_led", "mapas", "layout", "keymap_original", "correcao_cor")   # guardados mesmo quando quem aplica nao os conhece
 
 
 def _com_extras(cfg, antigo):
@@ -2646,6 +2676,23 @@ class Nucleo:
             salvar_config(self.salvos)
         if seguir:
             self.mouses_seguir(origem="cores")
+
+    def definir_correcao(self, teclado, corr, reaplicar=True):
+        """Correcao de cor (R, G, B em %) do teclado; reaplica o que ele esta mostrando."""
+        corr = [max(0, min(100, int(x))) for x in list(corr)[:3]]
+        with self.trava:
+            cfg = dict(self.config(teclado))
+            cfg["correcao_cor"] = corr
+            self.salvos[teclado["chave"]] = cfg
+            salvar_config(self.salvos)
+        if not reaplicar or teclado["tipo"] != "sonix":
+            return
+        cfg = self.config(teclado)
+        if cfg.get("modo") == "Cores por tecla" and cfg.get("ligado", True):
+            p = int(cfg.get("profile", 1))
+            self.aplicar_teclas(teclado, p, self.cores_teclas(teclado, p), ativar=False, origem="correcao")
+        else:
+            self.aplicar(teclado, dict(cfg, ativar_perfil=False), origem="correcao")
 
     def definir_pulsar(self, m, pulsar):
         """False: quando o teclado tem efeito animado (chuva, ondas...), este fica com a luz parada."""
@@ -3140,6 +3187,8 @@ class Nucleo:
                 else:
                     ok = sino_aplicar(teclado, cfg, self.log)
             else:
+                if "correcao_cor" not in cfg:
+                    cfg = dict(cfg, correcao_cor=self.config(teclado).get("correcao_cor"))
                 enviar(teclado["path"], pacotes_config(cfg), self.log)
                 ok = True
             if salvar:
@@ -3218,7 +3267,8 @@ class Nucleo:
         if teclado["tipo"] != "sonix" or p == ativo or cfg.get("ativar_perfil"):
             return self.aplicar(teclado, cfg, origem=origem)
         with self.trava:
-            enviar(teclado["path"], pacotes_config(dict(cfg, ativar_perfil=False)), self.log)
+            enviar(teclado["path"], pacotes_config(dict(cfg, ativar_perfil=False,
+                                                        correcao_cor=cfg.get("correcao_cor", self.config(teclado).get("correcao_cor")))), self.log)
             atual = self.salvos.setdefault(teclado["chave"], dict(self.config(teclado)))
             for campo in ("nome", "ordem_cor", "brilho_max"):
                 atual[campo] = cfg.get(campo, atual.get(campo))
@@ -3251,7 +3301,7 @@ class Nucleo:
         with self.trava:
             cfg = dict(self.config(teclado))
             leds = self.leds_do_teclado(teclado, cores)
-            pk = pacotes_leds(perfil, leds, cfg.get("ordem_cor", "RGB"))
+            pk = pacotes_leds(perfil, leds, cfg.get("ordem_cor", "RGB"), corr=cfg.get("correcao_cor"))
             if ativar:
                 pk += pacotes_perfil_ativo(perfil)
             enviar(teclado["path"], pk, self.log, espera_ms=100)
@@ -3280,7 +3330,8 @@ class Nucleo:
         """Grava so alguns LEDs (pintura ao vivo e mapeamento)."""
         with self.trava:
             ordem = self.config(teclado).get("ordem_cor", "RGB")
-            enviar(teclado["path"], pacotes_leds(int(perfil), leds, ordem, modo_por_tecla=ligar_modo),
+            corr = self.config(teclado).get("correcao_cor")
+            enviar(teclado["path"], pacotes_leds(int(perfil), leds, ordem, modo_por_tecla=ligar_modo, corr=corr),
                    lambda *_: None, espera_ms=100)
 
     def guardar_mapa_led(self, teclado, nome, indice=None, layout=None):
@@ -4963,6 +5014,9 @@ def gui(iniciar_oculto=False):
             ttk.Label(af, text=T("Brilho max.:"), foreground="#666").pack(side="left")
             ttk.Spinbox(af, from_=1, to=BRILHO_MAX, textvariable=self.var_bmax, width=3, state="readonly",
                         command=self.mudar_bmax).pack(side="left", padx=2)
+            if teclado["tipo"] == "sonix":
+                ttk.Button(af, text=T("Correcao de cor..."),
+                           command=lambda: janela_correcao(teclado)).pack(side="left", padx=(10, 0))
             r += 1
             bf = ttk.Frame(f)
             bf.grid(row=r, column=0, columnspan=3, sticky="we", pady=(8, 0))
@@ -5069,6 +5123,109 @@ def gui(iniciar_oculto=False):
                 _escrever_log(T("  ERRO: %s") % e)
                 return
             root.after(2000, lambda: self.aplicar(salvar=False))
+
+    # ------------------------------------------------------------------ correcao de cor por teclado
+    def janela_correcao(teclado):
+        """Ajusta R, G e B (%) de um teclado para ele ficar com a mesma cor dos outros."""
+        sonix = [p.t for p in paineis if p.t["tipo"] == "sonix"]
+        d = tk.Toplevel(root)
+        d.title(T("Correcao de cor - %s") % (nucleo.config(teclado).get("nome") or teclado["chave"]))
+        d.transient(root)
+        f = ttk.Frame(d, padding=12)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, wraplength=420, justify="left", text=T(
+            "Os LEDs de cada teclado tem um equilibrio de cor diferente. Baixe o canal que esta sobrando "
+            "(ex.: se o branco sai lilas, baixe o azul e o vermelho) ate ficar igual ao outro teclado. "
+            "Vale para todos os efeitos, padroes e cores por tecla.")).grid(row=0, column=0, columnspan=3, sticky="w")
+        atual = list(nucleo.config(teclado).get("correcao_cor") or [100, 100, 100])
+        vs = [tk.IntVar(value=int(x)) for x in atual]
+        agend = {"id": None}
+        trabalhos = queue.Queue()
+
+        def laco():
+            while True:
+                fn = trabalhos.get()
+                if fn is None:
+                    return
+                try:
+                    fn()
+                except Exception as e:
+                    fila.put(("log", T("  ERRO (correcao de cor): %s") % e))
+        threading.Thread(target=laco, daemon=True).start()
+        teste = {"ativo": tk.BooleanVar(value=False), "cor": "#ffffff", "antes": {}}
+
+        def mostrar_teste():
+            corr = [int(v.get()) for v in vs]
+
+            def trabalho():
+                with nucleo.trava:
+                    nucleo.salvos.setdefault(teclado["chave"], dict(nucleo.config(teclado)))["correcao_cor"] = corr
+                for t in sonix:
+                    cfg = dict(nucleo.config(t), modo="Cor fixa", cor=teste["cor"], arcoiris=False, ligado=True,
+                               ativar_perfil=False)
+                    nucleo.aplicar(t, cfg, origem="correcao", salvar=False)
+            trabalhos.put(trabalho)
+
+        def mudou(*_):
+            if agend["id"]:
+                try:
+                    d.after_cancel(agend["id"])
+                except Exception:
+                    pass
+
+            def ir():
+                agend["id"] = None
+                if teste["ativo"].get():
+                    mostrar_teste()
+                else:
+                    corr = [int(v.get()) for v in vs]
+                    trabalhos.put(lambda: nucleo.definir_correcao(teclado, corr))
+            agend["id"] = d.after(350, ir)
+        for i, (nome, v) in enumerate(zip((T("Vermelho"), T("Verde"), T("Azul")), vs)):
+            ttk.Label(f, text=nome, width=9).grid(row=1 + i, column=0, sticky="w", pady=3)
+            ttk.Scale(f, from_=0, to=100, variable=v, length=260,
+                      command=lambda _x, v=v: (v.set(int(float(v.get()))), mudou())).grid(row=1 + i, column=1, sticky="we")
+            ttk.Label(f, textvariable=v, width=4).grid(row=1 + i, column=2, sticky="e")
+        tf = ttk.Frame(f)
+        tf.grid(row=4, column=0, columnspan=3, sticky="w", pady=(10, 0))
+
+        def alternar_teste():
+            if teste["ativo"].get():
+                mostrar_teste()
+            else:
+                restaurar()
+        ttk.Checkbutton(tf, text=T("Testar: mostrar a mesma cor nos teclados"), variable=teste["ativo"],
+                        command=alternar_teste).pack(side="left")
+        for c in ("#ffffff", "#9dffff", "#00ffff", "#ffff00", "#ff00ff"):
+            q = tk.Label(tf, width=2, bg=c, relief="raised", cursor="hand2")
+            q.pack(side="left", padx=1)
+            q.bind("<Button-1>", lambda e, c=c: (teste.update(cor=c), teste["ativo"].set(True), mostrar_teste()))
+
+        def restaurar():
+            corr = [int(v.get()) for v in vs]
+
+            def trabalho():
+                nucleo.definir_correcao(teclado, corr, reaplicar=True)
+                for t in sonix:
+                    if t is not teclado:
+                        nucleo.definir_correcao(t, nucleo.config(t).get("correcao_cor") or [100, 100, 100])
+            trabalhos.put(trabalho)
+
+        def padrao():
+            for v in vs:
+                v.set(100)
+            mudou()
+
+        def fechar():
+            restaurar()
+            trabalhos.put(None)
+            d.destroy()
+        bf = ttk.Frame(f)
+        bf.grid(row=5, column=0, columnspan=3, sticky="e", pady=(12, 0))
+        ttk.Button(bf, text=T("Sem correcao (100%)"), command=padrao).pack(side="left")
+        ttk.Button(bf, text=T("Fechar"), style="Acao.TButton", command=fechar).pack(side="left", padx=(6, 0))
+        d.protocol("WM_DELETE_WINDOW", fechar)
+        return d
 
     # ------------------------------------------------------------------ outros dispositivos (mouse)
     outros = ttk.LabelFrame(root, text=T(" Outros dispositivos "), padding=(8, 4))
@@ -5183,6 +5340,23 @@ def gui(iniciar_oculto=False):
                 except Exception:
                     pass
 
+    def caber_janela():
+        """Aumenta a janela o suficiente para nada ficar escondido (botoes Identificar / Aplicar)."""
+        try:
+            root.update_idletasks()
+            if root.state() == "zoomed":
+                return
+            precisa_a = root.winfo_reqheight()
+            precisa_l = root.winfo_reqwidth()
+            tela_a, tela_l = root.winfo_screenheight() - 80, root.winfo_screenwidth() - 40
+            a, l = root.winfo_height(), root.winfo_width()
+            na, nl = max(a, min(precisa_a, tela_a)), max(l, min(precisa_l, tela_l))
+            if (na, nl) != (a, l):
+                root.geometry("%dx%d" % (nl, na))
+            root.minsize(900, min(precisa_a, tela_a))
+        except Exception:
+            pass
+
     def montar_mouses():
         for p in paineis_mouse:
             p.frame.destroy()
@@ -5193,6 +5367,7 @@ def gui(iniciar_oculto=False):
         outros.pack(side="bottom", fill="x", padx=10, pady=(0, 6), before=rodape)
         for m in nucleo.mouses:
             paineis_mouse.append(PainelMouse(outros, m))
+        root.after(80, caber_janela)
         logi = [m for m in nucleo.mouses if m.info.get("tipo") not in ("ha", "ble")]
         if logi:
             _escrever_log(T("%d mouse(s) Logitech encontrado(s).") % len(logi))
@@ -5447,6 +5622,7 @@ def gui(iniciar_oculto=False):
         teclados = ordenar(teclados)
         for i, t in enumerate(teclados, 1):
             paineis.append((PainelSino if t["tipo"] == "sino" else Painel)(corpo, t, i))
+        root.after(80, caber_janela)
         if ponte.conectado:
             ponte.anunciar_todos()
         try:
